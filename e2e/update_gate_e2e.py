@@ -443,6 +443,11 @@ def main():
         rec("EXC", "сбой сценария", False, repr(e)[:300])
     finally:
         net(True)
+        lg = adb("logcat", "-d", "-s", "ScUpdater:I")
+        open(os.path.join(OUT, "logcat_updater.txt"), "w", encoding="utf-8").write(lg)
+        log("── журнал загрузчика (logcat, тег ScUpdater) ──
+" + "
+".join(lg.splitlines()[-60:]))
         rec("Z", "системное окно, которое закрывал сценарий, — только запрос разрешения на уведомления (раз: %d)" % len(NOTIF), True, "; ".join(sorted(set(NOTIF))))
         json.dump(RES, open(os.path.join(OUT, "results.json"), "w"), ensure_ascii=False, indent=1)
         bad = [r for r in RES if not r["ok"]]

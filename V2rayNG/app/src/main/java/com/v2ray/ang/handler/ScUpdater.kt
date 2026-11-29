@@ -2,6 +2,7 @@ package com.v2ray.ang.handler
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import android.os.Build
 import org.json.JSONObject
 import java.io.File
@@ -64,18 +65,22 @@ object ScUpdater {
             val left = budgetMs - (now() - start)
             if (left < 300L) break
             val t = minOf(left, PER_HOST_MS).toInt()
+            val t0 = now()
             try {
                 val c = URL("${host}version.json?t=${now()}").openConnection() as HttpURLConnection
                 c.connectTimeout = t
                 c.readTimeout = t
                 c.setRequestProperty("Cache-Control", "no-cache")
                 try {
-                    if (c.responseCode != 200) continue
-                    parseMeta(c.inputStream.bufferedReader().use { it.readText().take(MAX_META_CHARS) })?.let { return it }
+                    if (c.responseCode != 200) { Log.i(TAG, "канал $host: ответ ${c.responseCode} за ${now() - t0} мс"); continue }
+                    val m = parseMeta(c.inputStream.bufferedReader().use { it.readText().take(MAX_META_CHARS) })
+                    Log.i(TAG, "канал $host: " + (m?.let { "версия ${it.version} (${it.versionCode})" } ?: "ответ некорректен") + " за ${now() - t0} мс")
+                    if (m != null) return m
                 } finally {
                     c.disconnect()
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.i(TAG, "канал $host: ${e.javaClass.simpleName} за ${now() - t0} мс (бюджет ${budgetMs} мс)")
             }
         }
         return null
@@ -112,6 +117,7 @@ object ScUpdater {
                 c.readTimeout = 20_000
                 c.setRequestProperty("Cache-Control", "no-cache")
                 try {
+                    Log.i(TAG, "загрузка $host${meta.file}: ответ ${c.responseCode}")
                     if (c.responseCode != 200) { reason = Reason.NETWORK; continue }
                     val total = c.contentLengthLong.takeIf { it > 0 } ?: meta.size
                     val md = MessageDigest.getInstance("SHA-256")
@@ -192,6 +198,7 @@ object ScUpdater {
         return sigs.orEmpty().map { hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.toSet()
     }
 
-    private const val PER_HOST_MS = 3_000L
+    private const val TAG = "ScUpdater"
+    private const val PER_HOST_MS = 4_000L
     private const val MAX_META_CHARS = 16_384
 }

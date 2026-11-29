@@ -199,7 +199,7 @@ class ScUpdateViewModel internal constructor(
     }
 
     companion object {
-        const val GATE_BUDGET_MS = 4_000L
+        const val GATE_BUDGET_MS = 6_000L
         private const val BACKGROUND_BUDGET_MS = 8_000L
         private const val OK_INTERVAL_MS = 30 * 60_000L
         private const val RETRY_INTERVAL_MS = 2 * 60_000L
