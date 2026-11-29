@@ -171,7 +171,8 @@ class ScWatchdog(private val reload: () -> Boolean) {
             if (bulkOk()) {
                 bulkFails = 0
                 // трафик реально прошёл: запоминаем сервер для этой сети (если сеть за время проверки не сменилась)
-                if (keyBefore != null && ScNodeMemory.currentKey(ctx) == keyBefore) ScNodeMemory.remember(keyBefore, sel)
+                if (keyBefore != null && ScNodeMemory.currentKey(ctx) == keyBefore)
+                    ScNodeMemory.remember(keyBefore, sel, MmkvManager.decodeServerConfig(sel)?.remarks)
                 return
             }
             if (++bulkFails < 2) return
@@ -188,8 +189,8 @@ class ScWatchdog(private val reload: () -> Boolean) {
         if (System.currentTimeMillis() - lastFailover < 180_000L) return
         // сервер, отказавший в этой сети, из памяти убираем; если для сети есть другой запомненный и он отвечает — берём его
         val key = ScNodeMemory.currentKey(ctx)
-        if (ScNodeMemory.recall(key) == sel) ScNodeMemory.forget(key)
-        val remembered = ScNodeMemory.recall(key)?.takeIf { it != sel && it in list }
+        if (ScNodeMemory.resolve(ScNodeMemory.recall(key), list) { MmkvManager.decodeServerConfig(it)?.remarks } == sel) ScNodeMemory.forget(key)
+        val remembered = ScNodeMemory.resolve(ScNodeMemory.recall(key), list) { MmkvManager.decodeServerConfig(it)?.remarks }?.takeIf { it != sel }
         val others = list.filter { it != sel }
             .map { g -> scope.async { g to measure(ctx, g) } }.awaitAll()
             .filter { it.second > 0 }

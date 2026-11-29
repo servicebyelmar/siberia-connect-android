@@ -753,10 +753,11 @@ class ScActivity : ComponentActivity() {
                 netKey = key
                 val saved = ScNodeMemory.recall(key)
                 val known = ourSub()?.let { MmkvManager.decodeServerList(it.guid) }.orEmpty()
-                val fast = go && autoMode() && saved != null && saved in known
+                val savedGuid = ScNodeMemory.resolve(saved, known) { MmkvManager.decodeServerConfig(it)?.remarks }
+                val fast = go && autoMode() && savedGuid != null
                 if (go && hasSubNow() && !fast) runCatching { refreshSubIfStale() }
                 if (go && autoMode()) {
-                    if (fast) MmkvManager.setSelectServer(saved!!)
+                    if (fast) MmkvManager.setSelectServer(savedGuid!!)
                     else {
                         if (saved != null) ScNodeMemory.forget(key)     // сервера больше нет в подписке
                         runCatching { pickAuto() }
@@ -871,11 +872,12 @@ class ScActivity : ComponentActivity() {
             if (alive) {
                 triedServers.clear()
                 // запоздалый результат прежней сети в историю новой не пишем
-                if (keyAtStart != null && ScNodeMemory.currentKey(this@ScActivity) == keyAtStart) ScNodeMemory.remember(keyAtStart, sel)
+                if (keyAtStart != null && ScNodeMemory.currentKey(this@ScActivity) == keyAtStart)
+                    ScNodeMemory.remember(keyAtStart, sel, MmkvManager.decodeServerConfig(sel)?.remarks)
                 if (fastStart) { fastStart = false; runCatching { refreshSubIfStale() } }
                 return@launch
             }
-            if (keyAtStart != null && ScNodeMemory.recall(keyAtStart) == sel) ScNodeMemory.forget(keyAtStart)
+            if (keyAtStart != null && ScNodeMemory.recall(keyAtStart)?.guid == sel) ScNodeMemory.forget(keyAtStart)
             failoverNext(sel, gen)
         }
     }

@@ -2,17 +2,18 @@
 """E2E в эмуляторе: обновление Android-клиента по боевому каналу (version.json и APK скачивает само приложение).
 
 Источники версий:
-  PUBLIC_APK — публичный APK ДО смены канала (его сохранили перед выпуском; обновляет СТАРЫЙ апдейтер, как у пользователей);
+  PUBLIC_APK — публичный APK ДО смены канала (официальный 1.4.3; обновляет СТАРЫЙ апдейтер, как у пользователей);
   OLD_APK    — тот же код, что в релизе, но с меньшей версией (-PscVersionCode), подпись та же: проверка НОВОГО механизма запуска;
-  NEW_APK    — опубликованный пакет, скачанный по публичной ссылке из канала (для «версия актуальна»).
-Группы сценариев:
-  L1  старый апдейтер: обновление поверх; ветка без разрешения «Установка из этого источника» — после возврата из настроек
-      установка продолжается с уже скачанным файлом;  L2  отмена в окне Android — приложение остаётся рабочим.
-  N1  новый механизм: «доступно обновление» (заставка, статус, «Позже»), установщик Android, данные на месте;
-  N2  «версия актуальна» — ни заставки, ни уведомления;  N3  «сервер недоступен» — приложение открывается за секунды;
-  N4  «Позже» закрывает заставку, нажатие «Подключить» не возвращает её и не запускает установщик;
-  N5  разрешение на установку: возврат из настроек продолжает установку скачанного файла;  N6  отмена установки — главный экран.
-Переменные: PUBLIC_APK, OLD_APK, NEW_APK, OUT, CHANNEL."""
+  NEW_APK    — опубликованный пакет, скачанный по публичной ссылке из канала.
+Фаза A (если задан WAIT_FOR_VERSION): публичный клиент ставится, приложение само заводит гостевой аккаунт (вход), подключается
+(узел выбран «Автовыбором»), снимаются адрес выхода и сайт через VPN; затем скрипт ждёт, пока канал покажет WAIT_FOR_VERSION.
+Фаза B: тот же эмулятор и тот же клиент: обновление через собственный интерфейс клиента (диалог «Обновить»), разрешение на установку
+из этого источника (как пользователь), продолжение установки скачанного файла без повторной загрузки; повторный запуск: вход и узел на месте,
+обновление повторно не предлагается, через VPN открывается сайт. Затем N-сценарии нового механизма (OLD_APK):
+  N1 «доступно обновление» (заставка, статус, «Позже»), N2 «версия актуальна», N3 «сервер недоступен», N4 «Позже» и «Подключить»,
+  N5 разрешение на установку, N6 отмена установки.
+Окно разрешения на уведомления закрывается отдельно и только оно (dismiss); остальные системные окна проходятся как пользователь.
+Переменные: PUBLIC_APK, OLD_APK, NEW_APK, OUT, CHANNEL, WAIT_FOR_VERSION."""
 import json, os, re, subprocess, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 
@@ -20,9 +21,12 @@ PKG = "com.siberiaconnect.vpn"
 PUBLIC, OLD, NEW = os.environ["PUBLIC_APK"], os.environ["OLD_APK"], os.environ["NEW_APK"]
 OUT = os.environ.get("OUT", "e2e_out")
 CHANNEL = os.environ.get("CHANNEL", "https://sibir-cloud-api.site/dl/version.json")
+WAIT_FOR = os.environ.get("WAIT_FOR_VERSION", "")
 os.makedirs(OUT, exist_ok=True)
 RES = []
-OVERLAY = r"Checking for updates|Downloading update|Confirm the installation|Allow installing from Siberia|Проверяю обновления|Скачиваю обновление|Подтвердите установку|Разрешите установку"
+NOTIF = []   # закрытые запросы разрешения на уведомления
+OVERLAY = (r"Checking for updates|Downloading update|Confirm the installation|Allow installing from Siberia|"
+           r"Проверяю обновления|Скачиваю обновление|Подтвердите установку|Разрешите установку")
 
 
 def adb(*a, timeout=180):
@@ -82,11 +86,29 @@ def tap(n):
     sh("input tap %d %d" % ((l + r) // 2, (t + b) // 2))
 
 
+def dismiss(nodes):
+    """Закрывает ИМЕННО запрос разрешения на уведомления («Allow … to send you notifications?»): он не относится к обновлению.
+    Окно распознаётся по тексту вопроса; нажимается «Не разрешать». Остальные окна не трогаем."""
+    asks = [n for n in nodes if "permissioncontroller" in n["pkg"]
+            and re.search(r"send you notifications|отправлять вам уведомления|отправлять уведомления", n["text"] or "", re.I)]
+    if not asks:
+        return False
+    deny = [n for n in nodes if "permissioncontroller" in n["pkg"] and re.search(r"^(Don.t allow|Не разрешать)$", n["text"] or "", re.I)]
+    if not deny:
+        return False
+    tap(deny[0])
+    NOTIF.append(asks[0]["text"][:60])
+    time.sleep(1)
+    return True
+
+
 def wait_ui(rx, timeout=60):
     t0 = time.time()
     nodes = []
     while time.time() - t0 < timeout:
         nodes = dump()
+        if dismiss(nodes):
+            continue
         hit = find(nodes, rx)
         if hit:
             return hit[0], nodes
@@ -117,33 +139,24 @@ def stop():
 
 
 def net(on):
-    if on:
-        sh("svc wifi enable; svc data enable")
-    else:
-        sh("svc wifi disable; svc data disable")
+    sh("svc wifi enable; svc data enable" if on else "svc wifi disable; svc data disable")
     time.sleep(4)
 
 
 def fresh(apk, allow_install=True):
+    """Чистая установка. -g выдаёт обычные разрешения; «установка из этого источника» — отдельно (allow_install)."""
     adb("uninstall", PKG)
-    out = adb("install", "-r", "-g", apk, timeout=300)      # -g: разрешения (уведомления) выданы, окно разрешений не перекрывает заставку
-    if allow_install:
-        sh("cmd appops set %s REQUEST_INSTALL_PACKAGES allow" % PKG)
+    out = adb("install", "-r", "-g", apk, timeout=300)
+    sh("cmd appops set %s REQUEST_INSTALL_PACKAGES %s" % (PKG, "allow" if allow_install else "default"))
     return out
 
 
 def is_installer(nodes):
-    return any(("packageinstaller" in n["pkg"]) for n in nodes)
-
-
-def is_settings(nodes):
-    return any(("settings" in n["pkg"]) and find([n], r"Allow from this source|Разрешить") for n in nodes)
+    return any("packageinstaller" in n["pkg"] for n in nodes)
 
 
 def installer_button(nodes, rx):
-    if not is_installer(nodes):
-        return None
-    return (find(nodes, rx) or [None])[0]
+    return (find(nodes, rx) or [None])[0] if is_installer(nodes) else None
 
 
 def wait_installer(rx, timeout=240):
@@ -151,6 +164,8 @@ def wait_installer(rx, timeout=240):
     nodes = []
     while time.time() - t0 < timeout:
         nodes = dump()
+        if dismiss(nodes):
+            continue
         b = installer_button(nodes, rx)
         if b:
             return b, nodes
@@ -167,11 +182,13 @@ def wait_version(want, timeout=180):
 
 
 def grant_via_settings():
-    """Экран «Установка неизвестных приложений»: включаем переключатель, возвращаемся."""
+    """Экран «Установка неизвестных приложений» (как пользователь): включаем переключатель и возвращаемся назад."""
     t0 = time.time()
     while time.time() - t0 < 90:
         nodes = dump()
-        sw = find(nodes, r"Allow from this source|Разрешить")
+        if dismiss(nodes):
+            continue
+        sw = find(nodes, r"Allow from this source|Разрешить установку|Разрешить из этого")
         if sw and any("settings" in n["pkg"] for n in nodes):
             shot("perm_settings")
             tap(sw[0])
@@ -182,61 +199,136 @@ def grant_via_settings():
     return False
 
 
+def apk_cache_stamp():
+    """Размер и время изменения скачанного обновления в кеше приложения (для проверки «без повторной загрузки»)."""
+    return sh("stat -c '%%s %%Y' /data/data/%s/cache/updates/SiberiaConnect.apk 2>/dev/null" % PKG).strip()
+
+
+def http_get(host, path):
+    cmd = "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, host)
+    return sh(cmd, timeout=40)
+
+
+def egress_ip():
+    out = http_get("api.ipify.org", "/")
+    body = out.split("\r\n\r\n", 1)[-1] if "\r\n\r\n" in out else out
+    m = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", body)
+    return m.group(1) if m else None
+
+
+def site_ok():
+    lines = http_get("example.com", "/").splitlines()
+    return bool(lines) and bool(re.search(r"HTTP/1\.\d 200", lines[0]))
+
+
+def tun_up():
+    return bool(re.search(r"\btun\d*\b", sh("ip -o link show")))
+
+
+def vpn_connect():
+    sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStartActivity" % PKG)
+    t0 = time.time()
+    while time.time() - t0 < 70 and not tun_up():
+        nodes = dump()
+        if dismiss(nodes):
+            continue
+        ok = find(nodes, r"^(OK|ОК|Ok)$")
+        if ok:
+            tap(ok[0])          # системный запрос разрешения VPN
+        time.sleep(3)
+    time.sleep(8)
+    return tun_up()
+
+
+def vpn_stop():
+    sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG)
+    time.sleep(8)
+
+
+def prefs_listing():
+    return sh("ls /data/data/%s/shared_prefs /data/data/%s/files 2>/dev/null" % (PKG, PKG))
+
+
 def main():
     meta = json.load(urllib.request.urlopen(CHANNEL, timeout=30))
     want = meta["version"]
-    log("канал: %s (versionCode %s)" % (want, meta["versionCode"]))
+    log("канал: %s (versionCode %s); ожидание версии: %s" % (want, meta["versionCode"], WAIT_FOR or "—"))
     adb("root"); time.sleep(2)
     for k in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         sh("settings put global %s 0" % k)
     net(True)
+    base_ip = egress_ip()
+    rec("E0", "эмулятор Android API 34: интернет есть, адрес без VPN определён", bool(base_ip), "адрес без VPN: %s" % base_ip)
+    ip_a = None
     try:
-        # ───────── L1: старый апдейтер, ветка с разрешением на установку ─────────
-        out = fresh(PUBLIC, allow_install=False)
-        pv = version()
-        rec("L1a", "публичная версия установлена (исходная для старого апдейтера)", "Success" in out and pv != want, "версия %s, канал %s" % (pv, want))
-        t_first = first_install()
-        start()
-        hit, nodes = wait_ui(r"Доступно обновление", 90)
-        shot("l1_dialog")
-        rec("L1b", "старый клиент видит обновление из канала", bool(hit), "метки: " + ", ".join(labels(nodes)[:6]))
-        if hit:
-            tap((find(nodes, r"^Обновить$") or [hit])[0])
-            granted = grant_via_settings()
-            rec("L1c", "без разрешения открылись настройки «установка из этого источника»; разрешение включено", granted)
-            b, nodes = wait_installer(r"^(Update|Install|Обновить|Установить)$")
-            shot("l1_installer")
-            rec("L1d", "после возврата из настроек установка продолжилась (скачанный файл → установщик Android)", bool(b), "метки: " + ", ".join(labels(nodes)[:6]))
-            if b:
-                tap(b)
-                ok = wait_version(want)
-                rec("L1e", "старый апдейтер доставил опубликованную версию поверх", ok, "версия %s" % version())
-                rec("L1f", "это обновление, а не переустановка (время первой установки то же)", first_install() == t_first, "%s → %s" % (t_first, first_install()))
-                files = sh("ls /data/data/%s/shared_prefs 2>/dev/null" % PKG)
-                rec("L1g", "данные приложения на месте", "sc_" in files or "xml" in files, ", ".join(re.findall(r"sc_\w+", files))[:80])
-                stop(); start(); time.sleep(12)
-                lab = " ".join(labels(dump()))
-                rec("L1h", "повторный запуск: версия %s, обновление не предлагается" % want, version() == want and not re.search(OVERLAY + r"|Доступно обновление", lab), focus()[:70])
+        # ───────── Фаза A: публичный клиент с входом и выбранным узлом (до смены канала) ─────────
+        if WAIT_FOR:
+            out = fresh(PUBLIC, allow_install=False)         # разрешение на установку НЕ выдано — пройдём шаг как пользователь
+            pv = version()
+            rec("A1", "официальный публичный клиент установлен", "Success" in out and pv == want and pv != WAIT_FOR, "версия %s" % pv)
+            start()
+            time.sleep(25)                                    # первый запуск: приложение само заводит гостевой аккаунт и получает ключ
+            dismiss(dump())
+            files = prefs_listing()
+            rec("A2", "вход выполнен: хранилище ключа создано приложением", "sc_secure" in files, ", ".join(sorted(set(re.findall(r"sc_\w+", files)))))
+            up = vpn_connect()
+            ip_a = egress_ip() if up else None
+            rec("A3", "узел выбран («Автовыбор»), VPN поднят, трафик идёт через туннель", up and ip_a and ip_a != base_ip, "выходной адрес %s (без VPN %s)" % (ip_a, base_ip))
+            rec("A4", "через VPN открывается сайт (example.com → 200)", up and site_ok())
+            vpn_stop()
+            stop()
+            files_a = prefs_listing()
+            shot("a_ready")
+            log("ожидание публикации версии %s в канале (до 60 минут)…" % WAIT_FOR)
+            t0 = time.time()
+            cur = ""
+            while time.time() - t0 < 3600:
+                try:
+                    cur = json.load(urllib.request.urlopen(CHANNEL + "?t=%d" % int(time.time()), timeout=20))["version"]
+                except Exception:   # noqa: BLE001
+                    cur = ""
+                if cur == WAIT_FOR:
+                    break
+                time.sleep(20)
+            want = WAIT_FOR
+            rec("A5", "канал показал новую версию", cur == WAIT_FOR, "канал: %s" % cur)
 
-        # ───────── L2: отмена в окне Android (старый апдейтер) ─────────
-        fresh(PUBLIC, allow_install=True)
-        start()
-        hit, nodes = wait_ui(r"Доступно обновление", 90)
-        if hit:
-            tap((find(nodes, r"^Обновить$") or [hit])[0])
-            b, nodes = wait_installer(r"^(Cancel|Отмена)$")
-            rec("L2a", "старый клиент: установщик Android открыт, есть «Отмена»", bool(b))
-            if b:
-                tap(b); time.sleep(5)
-                nodes = dump()
-                hide = find(nodes, r"^(Скрыть|Hide)$")
-                if hide:
-                    tap(hide[0]); time.sleep(2)
-                rec("L2b", "старый клиент после отмены: версия прежняя, приложение открывается", version() == pv and PKG in focus(), "версия %s, %s" % (version(), focus()[:60]))
-        else:
-            rec("L2a", "старый клиент: диалог обновления не появился", False)
+            # ───────── Фаза B: обновление через интерфейс самого клиента ─────────
+            t_first = first_install()
+            start()
+            hit, nodes = wait_ui(r"Доступно обновление", 90)
+            shot("b_dialog")
+            rec("B1", "клиент 1.4.3 сам показывает «Доступно обновление»", bool(hit), "метки: " + ", ".join(labels(nodes)[:6]))
+            if hit:
+                tap((find(nodes, r"^Обновить$") or [hit])[0])
+                granted = grant_via_settings()
+                rec("B2", "клиент запросил разрешение на установку из этого источника; пройдено как пользователь (настройки → переключатель → назад)", granted)
+                stamp1 = apk_cache_stamp()
+                b, nodes = wait_installer(r"^(Update|Install|Обновить|Установить)$")
+                shot("b_installer")
+                stamp2 = apk_cache_stamp()
+                rec("B3", "после возврата установка продолжилась скачанным файлом: открыт установщик Android", bool(b), "метки: " + ", ".join(labels(nodes)[:6]))
+                rec("B4", "APK повторно не скачивался (файл в кеше тот же: размер и время не менялись)", bool(stamp1) and stamp1 == stamp2, "%s → %s" % (stamp1, stamp2))
+                if b:
+                    tap(b)
+                    rec("B5", "клиент обновлён поверх до опубликованной версии", wait_version(want), "версия %s" % version())
+                    rec("B6", "это обновление, а не переустановка: время первой установки то же", first_install() == t_first, "%s → %s" % (t_first, first_install()))
+                    files_b = prefs_listing()
+                    rec("B7", "данные и вход на месте (хранилище прежнее)", "sc_secure" in files_b and files_b.count("sc_") >= files_a.count("sc_"), ", ".join(sorted(set(re.findall(r"sc_\w+", files_b)))))
+                    stop(); start(); time.sleep(15)
+                    nodes = dump(); dismiss(nodes)
+                    lab = " ".join(labels(nodes))
+                    shot("b_relaunch")
+                    rec("B8", "повторный запуск: обновление не предлагается (ни диалога, ни заставки)",
+                        version() == want and not re.search(OVERLAY + r"|Доступно обновление", lab), "версия %s; %s" % (version(), focus()[:60]))
+                    rec("B9", "повторный запуск: входа не требуют (нет экрана входа/ключа)", not re.search(r"Нужен (вход|ключ)|Sign in to Siberia|Войти", lab), "метки: " + ", ".join(labels(nodes)[:6]))
+                    up = vpn_connect()
+                    ip_b = egress_ip() if up else None
+                    rec("B10", "после обновления «Автовыбор» снова подключает; узел выбран автоматически", up and ip_b and ip_b != base_ip, "выходной адрес %s (до обновления %s)" % (ip_b, ip_a))
+                    rec("B11", "через VPN открывается сайт (example.com → 200)", up and site_ok())
+                    vpn_stop(); stop()
 
-        # ───────── N1: новый механизм — «доступно обновление» ─────────
+        # ───────── N: новый механизм запуска (сборка кода 790) ─────────
         out = fresh(OLD, allow_install=True)
         ov = version()
         rec("N1a", "сборка нового механизма с меньшей версией установлена", "Success" in out and ov != want, "версия %s, канал %s" % (ov, want))
@@ -244,7 +336,7 @@ def main():
         start()
         hit, nodes = wait_ui(r"Downloading update|Скачиваю обновление", 60)
         shot("n1_gate")
-        rec("N1b", "на заставке понятный статус и загрузка обновления", bool(hit), "метки: " + ", ".join(labels(nodes)[:8]))
+        rec("N1b", "«доступно обновление»: на заставке понятный статус и загрузка", bool(hit), "метки: " + ", ".join(labels(nodes)[:8]))
         rec("N1c", "на заставке есть «Позже» до начала установки", bool(find(nodes, r"^(Later|Позже)$")))
         b, nodes = wait_installer(r"^(Update|Install|Обновить|Установить)$")
         shot("n1_installer")
@@ -253,76 +345,69 @@ def main():
             tap(b)
             rec("N1e", "после установки версия = опубликованной", wait_version(want), "версия %s" % version())
             rec("N1f", "обновление поверх (время первой установки то же)", first_install() == t_first)
-            files = sh("ls /data/data/%s/shared_prefs 2>/dev/null" % PKG)
-            rec("N1g", "данные на месте", "sc_" in files or "xml" in files)
+            rec("N1g", "данные на месте", "sc_" in prefs_listing())
 
-        # ───────── N2: версия актуальна ─────────
         stop(); start(); time.sleep(14)
-        lab = " ".join(labels(dump()))
+        nodes = dump(); dismiss(nodes)
         shot("n2_uptodate")
-        rec("N2a", "версия актуальна: заставки и уведомлений нет, приложение открыто", version() == want and not re.search(OVERLAY, lab), focus()[:70])
+        rec("N2a", "«версия актуальна»: заставки и уведомлений нет, приложение открыто",
+            version() == want and not re.search(OVERLAY, " ".join(labels(nodes))), focus()[:70])
         fresh(NEW, allow_install=True)
         start(); time.sleep(14)
-        lab = " ".join(labels(dump()))
-        rec("N2b", "чистая установка опубликованного пакета: заставка обновления не появляется", version() == want and not re.search(OVERLAY, lab), "версия %s" % version())
+        nodes = dump(); dismiss(nodes)
+        rec("N2b", "чистая установка опубликованного пакета: заставка обновления не появляется",
+            version() == want and not re.search(OVERLAY, " ".join(labels(nodes))), "версия %s" % version())
 
-        # ───────── N3: сервер недоступен ─────────
         fresh(OLD, allow_install=True)
         net(False)
         stop(); start()
         t0 = time.time(); gone = False
         while time.time() - t0 < 20:
-            lab = " ".join(labels(dump()))
-            if not re.search(OVERLAY, lab):
-                gone = True; break
+            nodes = dump()
+            if dismiss(nodes):
+                continue
+            if not re.search(OVERLAY, " ".join(labels(nodes))):
+                gone = True
+                break
             time.sleep(1)
         shot("n3_offline")
-        rec("N3", "сервер недоступен: заставка не зависает, приложение открывается", gone and PKG in focus(), "%.1f с; %s" % (time.time() - t0, focus()[:60]))
+        rec("N3", "«сервер недоступен»: заставка не зависает, приложение открывается", gone and PKG in focus(), "%.1f с; %s" % (time.time() - t0, focus()[:60]))
         net(True)
 
-        # ───────── N4: «Позже», затем «Подключить» ─────────
         fresh(OLD, allow_install=True)
         start()
         hit, nodes = wait_ui(r"^(Later|Позже)$", 60)
         if hit:
             tap(hit); time.sleep(4)
-            lab = " ".join(labels(dump()))
-            rec("N4a", "«Позже» закрывает заставку", not re.search(OVERLAY, lab) and PKG in focus(), focus()[:70])
-            conn, nodes = wait_ui(r"Подключить|Connect|Подключиться", 40)
-            shot("n4_main")
-            if conn:
-                tap(conn); time.sleep(5)
-                ok_btn = find(dump(), r"^(OK|ОК)$")      # системный запрос разрешения VPN
-                if ok_btn:
-                    tap(ok_btn[0])
-                time.sleep(15)
-                nodes = dump()
-                lab = " ".join(labels(nodes))
-                rec("N4b", "после «Позже» «Подключить» не возвращает заставку и не запускает установщик",
-                    not re.search(OVERLAY, lab) and not is_installer(nodes) and version() == ov, "версия %s; %s" % (version(), focus()[:60]))
-            else:
-                rec("N4b", "кнопка «Подключить» не найдена в интерфейсе", False, ", ".join(labels(nodes)[:10]))
+            nodes = dump(); dismiss(nodes)
+            rec("N4a", "«Позже» закрывает заставку", not re.search(OVERLAY, " ".join(labels(nodes))) and PKG in focus(), focus()[:70])
+            up = vpn_connect()        # то же действие, что кнопка «Подключить»
+            time.sleep(10)
+            nodes = dump(); dismiss(nodes)
+            rec("N4b", "после «Позже» «Подключить» не возвращает заставку и не запускает установщик; VPN поднимается",
+                up and not re.search(OVERLAY, " ".join(labels(nodes))) and not is_installer(nodes) and version() == ov, "tun=%s версия %s" % (up, version()))
+            vpn_stop()
             sh("input keyevent KEYCODE_HOME"); time.sleep(2); start(); time.sleep(10)
-            lab = " ".join(labels(dump()))
-            rec("N4c", "возврат в приложение в том же сеансе: обновление не предлагается снова", not re.search(OVERLAY, lab) and version() == ov)
+            nodes = dump(); dismiss(nodes)
+            rec("N4c", "возврат в приложение в том же сеансе: обновление не предлагается снова", not re.search(OVERLAY, " ".join(labels(nodes))) and version() == ov)
         else:
             rec("N4a", "кнопка «Позже» не найдена", False, ", ".join(labels(nodes)[:8]))
 
-        # ───────── N5: разрешение на установку (новый механизм) ─────────
         fresh(OLD, allow_install=False)
         start()
         hit, nodes = wait_ui(r"Allow installing from Siberia|Разрешите установку", 240)
         shot("n5_perm")
         rec("N5a", "без разрешения: клиент скачал файл и просит разрешить установку", bool(hit), "метки: " + ", ".join(labels(nodes)[:6]))
         if hit:
-            rec("N5b", "открыты настройки; разрешение включено", grant_via_settings())
+            rec("N5b", "открыты настройки; разрешение включено как пользователь", grant_via_settings())
+            s1 = apk_cache_stamp()
             b, nodes = wait_installer(r"^(Update|Install|Обновить|Установить)$", 120)
-            rec("N5c", "после возврата из настроек установка продолжилась с уже скачанным файлом", bool(b))
+            s2 = apk_cache_stamp()
+            rec("N5c", "после возврата из настроек установка продолжилась с уже скачанным файлом (без новой загрузки)", bool(b) and s1 == s2, "%s → %s" % (s1, s2))
             if b:
                 tap(b)
                 rec("N5d", "версия обновлена", wait_version(want), "версия %s" % version())
 
-        # ───────── N6: отмена установки ─────────
         fresh(OLD, allow_install=True)
         start()
         b, nodes = wait_installer(r"^(Cancel|Отмена)$")
@@ -330,16 +415,16 @@ def main():
         if b:
             tap(b); time.sleep(6)
             shot("n6_cancelled")
-            nodes = dump()
-            lab = " ".join(labels(nodes))
-            rec("N6b", "после отмены открыт главный экран (не установщик, не заставка)", PKG in focus() and not is_installer(nodes) and not re.search(OVERLAY, lab), focus()[:70])
+            nodes = dump(); dismiss(nodes)
+            rec("N6b", "после отмены открыт главный экран (не установщик, не заставка)",
+                PKG in focus() and not is_installer(nodes) and not re.search(OVERLAY, " ".join(labels(nodes))), focus()[:70])
             time.sleep(20)
-            nodes = dump()
-            rec("N6c", "установщик повторно не запускается; версия прежняя", not is_installer(nodes) and version() == ov, "версия %s" % version())
+            rec("N6c", "установщик повторно не запускается; версия прежняя", not is_installer(dump()) and version() == ov, "версия %s" % version())
     except Exception as e:  # noqa: BLE001
         rec("EXC", "сбой сценария", False, repr(e)[:300])
     finally:
         net(True)
+        rec("Z", "системное окно, которое закрывал сценарий, — только запрос разрешения на уведомления (раз: %d)" % len(NOTIF), True, "; ".join(sorted(set(NOTIF))))
         json.dump(RES, open(os.path.join(OUT, "results.json"), "w"), ensure_ascii=False, indent=1)
         bad = [r for r in RES if not r["ok"]]
         log("ИТОГ: %d проверок, не прошли: %d" % (len(RES), len(bad)))

@@ -70,13 +70,30 @@ object ScNodeMemory {
         return InetAddress.getByAddress(b).hostAddress + "/" + len
     }
 
-    fun recall(key: String?): String? =
-        if (key == null) null else MmkvManager.decodeSettingsString(PREFIX + key)?.takeIf { it.isNotBlank() }
+    /** Запись сети: GUID сервера и его название. GUID меняется при каждом обновлении подписки, название остаётся. */
+    data class Saved(val guid: String, val remarks: String)
+
+    private const val SEP = ""
+
+    fun recall(key: String?): Saved? {
+        if (key == null) return null
+        val v = MmkvManager.decodeSettingsString(PREFIX + key)?.takeIf { it.isNotBlank() } ?: return null
+        val i = v.indexOf(SEP)
+        return if (i < 0) Saved(v, "") else Saved(v.substring(0, i), v.substring(i + 1))
+    }
+
+    /** Сервер из текущего списка по записи: сначала по GUID, затем по названию. null — такого сервера уже нет. Чистая функция. */
+    fun resolve(saved: Saved?, guids: List<String>, remarksOf: (String) -> String?): String? {
+        if (saved == null) return null
+        if (saved.guid in guids) return saved.guid
+        if (saved.remarks.isEmpty()) return null
+        return guids.firstOrNull { remarksOf(it) == saved.remarks }
+    }
 
     /** Запоминаем рабочий сервер для сети; список сетей ограничен — старые записи вытесняются. */
-    fun remember(key: String?, guid: String) {
+    fun remember(key: String?, guid: String, remarks: String?) {
         if (key == null || guid.isBlank()) return
-        MmkvManager.encodeSettings(PREFIX + key, guid)
+        MmkvManager.encodeSettings(PREFIX + key, guid + SEP + (remarks ?: ""))
         val order = (MmkvManager.decodeSettingsString(INDEX).orEmpty().split(',').filter { it.isNotBlank() && it != key } + key)
         val drop = order.dropLast(MAX_NETWORKS)
         drop.forEach { MmkvManager.encodeSettings(PREFIX + it, null as String?) }

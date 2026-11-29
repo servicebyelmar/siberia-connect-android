@@ -15,6 +15,10 @@ on:
         description: "E2E: run id сборки «прежней» версии (artifact universal-apk) — запустить проверку обновления в эмуляторе"
         required: false
         type: string
+      e2e_wait_for:
+        description: "E2E: версия, появления которой в канале ждать после подготовки публичного клиента (фаза A → B)"
+        required: false
+        type: string
       e2e_public_file:
         description: "E2E: имя сохранённого публичного APK (по умолчанию SiberiaConnect-1.4.3.apk)"
         required: false
@@ -231,7 +235,7 @@ jobs:
   update-gate-e2e:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_old_run != '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
@@ -263,6 +267,7 @@ jobs:
           PUBLIC_APK: ${{ github.workspace }}/apks/public.apk
           NEW_APK: ${{ github.workspace }}/apks/new.apk
           OUT: ${{ github.workspace }}/e2e_out
+          WAIT_FOR_VERSION: ${{ inputs.e2e_wait_for }}
         with:
           api-level: 34
           target: google_apis

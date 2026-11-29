@@ -46,4 +46,26 @@ class ScNodeMemoryTest {
         val k = ScNodeMemory.keyOf("wifi", "192.168.1.1", "192.168.1.0/24", null)!!
         org.junit.jupiter.api.Assertions.assertFalse(k.contains("192.168"))
     }
+
+    private val names = mapOf("a1" to "Буран", "b2" to "Ледокол", "c3" to "Тайга")
+
+    @Test
+    fun resolve_findsSavedServerByGuid() {
+        val saved = ScNodeMemory.Saved("b2", "Ледокол")
+        assertEquals("b2", ScNodeMemory.resolve(saved, listOf("a1", "b2", "c3")) { names[it] })
+    }
+
+    @Test
+    fun resolve_findsByNameWhenGuidChangedAfterSubscriptionUpdate() {
+        // v2rayNG создаёт новые GUID при каждом обновлении подписки; название остаётся
+        val saved = ScNodeMemory.Saved("old-guid", "Ледокол")
+        assertEquals("b2", ScNodeMemory.resolve(saved, listOf("a1", "b2", "c3")) { names[it] })
+    }
+
+    @Test
+    fun resolve_returnsNullWhenServerIsGone() {
+        assertNull(ScNodeMemory.resolve(ScNodeMemory.Saved("x", "Нет такого"), listOf("a1", "b2")) { names[it] })
+        assertNull(ScNodeMemory.resolve(ScNodeMemory.Saved("x", ""), listOf("a1")) { names[it] })
+        assertNull(ScNodeMemory.resolve(null, listOf("a1")) { names[it] })
+    }
 }
