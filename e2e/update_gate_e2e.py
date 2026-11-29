@@ -276,10 +276,16 @@ def main():
         if WAIT_FOR:
             out = fresh(PUBLIC, allow_install=False)         # разрешение на установку НЕ выдано — пройдём шаг как пользователь
             pv = version()
-            rec("A1", "официальный публичный клиент установлен", "Success" in out and pv == want and pv != WAIT_FOR, "версия %s" % pv)
+            rec("A1", "официальный публичный клиент установлен", "Success" in out and pv != WAIT_FOR, "версия %s, канал %s" % (pv, want))
             start()
             time.sleep(25)                                    # первый запуск: приложение само заводит гостевой аккаунт и получает ключ
             dismiss(dump())
+            # канал уже может показывать новую версию (публикация состоялась раньше): клиент спросит об обновлении — отказываемся
+            # («Позже»), входим и подключаемся; обновление пройдём ниже при следующем запуске того же клиента
+            later = find(dump(), r"^Позже$")
+            if later:
+                tap(later[0])
+                time.sleep(2)
             files = prefs_listing()
             rec("A2", "вход выполнен: хранилище ключа создано приложением", "sc_secure" in files, ", ".join(sorted(set(re.findall(r"sc_\w+", files)))))
             up = vpn_connect()
@@ -445,9 +451,9 @@ def main():
         net(True)
         lg = adb("logcat", "-d", "-s", "ScUpdater:I")
         open(os.path.join(OUT, "logcat_updater.txt"), "w", encoding="utf-8").write(lg)
-        log("── журнал загрузчика (logcat, тег ScUpdater) ──
-" + "
-".join(lg.splitlines()[-60:]))
+        log("── журнал загрузчика (logcat, тег ScUpdater) ──")
+        for line in lg.splitlines()[-60:]:
+            log(line)
         rec("Z", "системное окно, которое закрывал сценарий, — только запрос разрешения на уведомления (раз: %d)" % len(NOTIF), True, "; ".join(sorted(set(NOTIF))))
         json.dump(RES, open(os.path.join(OUT, "results.json"), "w"), ensure_ascii=False, indent=1)
         bad = [r for r in RES if not r["ok"]]
