@@ -1,7 +1,6 @@
 package com.v2ray.ang.handler
 
 import android.app.Application
-import com.sun.net.httpserver.HttpServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,7 +12,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.security.MessageDigest
 
@@ -21,7 +19,7 @@ import java.security.MessageDigest
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ScUpdaterTest {
-    private val servers = mutableListOf<HttpServer>()
+    private val sockets = mutableListOf<java.net.ServerSocket>()
     private lateinit var dir: File
 
     private val body = ByteArray(300_000) { (it * 31).toByte() }
@@ -31,17 +29,30 @@ class ScUpdaterTest {
     fun setUp() { dir = Files.createTempDirectory("scupd").toFile() }
 
     @After
-    fun tearDown() { servers.forEach { it.stop(0) }; dir.deleteRecursively() }
+    fun tearDown() { sockets.forEach { runCatching { it.close() } }; dir.deleteRecursively() }
 
+    /** Минимальный HTTP-сервер на ServerSocket (jdk.httpserver в Android-тестах недоступен). */
     private fun server(handler: (String) -> Triple<Int, ByteArray, Long?>): String {
-        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        s.createContext("/") { ex ->
-            val (code, data, declared) = handler(ex.requestURI.path)
-            ex.sendResponseHeaders(code, declared ?: if (data.isEmpty()) -1 else data.size.toLong())
-            if (data.isNotEmpty()) ex.responseBody.use { it.write(data) } else ex.close()
-        }
-        s.start(); servers.add(s)
-        return "http://127.0.0.1:${s.address.port}/"
+        val ss = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        sockets.add(ss)
+        Thread {
+            while (!ss.isClosed) {
+                val s = try { ss.accept() } catch (_: Exception) { break }
+                Thread {
+                    try {
+                        val inp = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val path = inp.readLine().split(" ")[1].substringBefore('?')
+                        while (inp.readLine().orEmpty().isNotEmpty()) { /* заголовки запроса */ }
+                        val (code, data, declared) = handler(path)
+                        val out = s.getOutputStream()
+                        out.write("HTTP/1.1 $code X\r\nContent-Length: ${declared ?: data.size.toLong()}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(data); out.flush()
+                    } catch (_: Exception) {
+                    } finally { runCatching { s.close() } }
+                }.start()
+            }
+        }.start()
+        return "http://127.0.0.1:${ss.localPort}/"
     }
 
     private fun metaJson(code: Long = 4000797, sha: String = this.sha, size: Long = body.size.toLong(), file: String? = "SiberiaConnect-1.5.0.apk") =
