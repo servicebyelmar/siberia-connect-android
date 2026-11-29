@@ -260,6 +260,22 @@ def prefs_listing():
     return sh("ls /data/data/%s/shared_prefs /data/data/%s/files 2>/dev/null" % (PKG, PKG))
 
 
+def diag(tag):
+    """Диагностика при сбое: иерархия экрана, снимок и журнал приложения (крэши, ANR, наши теги)."""
+    try:
+        sh("uiautomator dump /sdcard/u_%s.xml" % tag)
+        raw = subprocess.run(["adb", "exec-out", "cat", "/sdcard/u_%s.xml" % tag], capture_output=True, timeout=60).stdout
+        open(os.path.join(OUT, "ui_%s.xml" % tag), "wb").write(raw)
+        shot("diag_" + tag)
+        pid = sh("pidof %s" % PKG).strip()
+        lg = adb("logcat", "-d", "-t", "600")
+        keep = [l for l in lg.splitlines() if re.search(r"AndroidRuntime|FATAL|ANR|ScUpdater|ScActivity|Compose|%s|StrictMode" % re.escape(PKG), l) or (pid and (" %s " % pid) in l)]
+        open(os.path.join(OUT, "logcat_%s.txt" % tag), "w", encoding="utf-8").write(chr(10).join(keep[-300:]))
+        log("[diag %s] pid=%s фокус: %s; строк журнала: %d" % (tag, pid, focus()[:80], len(keep)))
+    except Exception as e:  # noqa: BLE001
+        log("[diag %s] ошибка: %r" % (tag, e))
+
+
 def main():
     meta = json.load(urllib.request.urlopen(CHANNEL, timeout=30))
     want = meta["version"]
@@ -315,6 +331,8 @@ def main():
             start()
             hit, nodes = wait_ui(r"Доступно обновление", 90)
             shot("b_dialog")
+            if not hit:
+                diag("b1")
             rec("B1", "клиент 1.4.3 сам показывает «Доступно обновление»", bool(hit), "метки: " + ", ".join(labels(nodes)[:6]))
             if hit:
                 tap((find(nodes, r"^Обновить$") or [hit])[0])
@@ -357,6 +375,8 @@ def main():
         start()
         hit, nodes = wait_ui(r"Downloading update|Скачиваю обновление", 60)
         shot("n1_gate")
+        if not hit:
+            diag("n1")
         rec("N1b", "«доступно обновление»: на заставке понятный статус и загрузка", bool(hit), "метки: " + ", ".join(labels(nodes)[:8]))
         rec("N1c", "на заставке есть «Позже» до начала установки", bool(find(nodes, r"^(Later|Позже)$")))
         b, nodes = wait_installer(r"^(Update|Install|Обновить|Установить)$")
