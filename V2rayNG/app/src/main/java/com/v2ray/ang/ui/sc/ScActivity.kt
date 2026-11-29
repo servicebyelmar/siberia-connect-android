@@ -30,6 +30,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.v2ray.ang.ui.compose.SiberiaArcticTheme
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -43,6 +50,8 @@ import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.ScLock
+import com.v2ray.ang.handler.ScNodeMemory
+import com.v2ray.ang.handler.ScWatchdog
 import com.v2ray.ang.handler.ScTelemetry
 import com.v2ray.ang.handler.ScTelemetryGate
 import com.v2ray.ang.handler.SettingsManager
@@ -283,6 +292,7 @@ class ScActivity : ComponentActivity() {
                     running = true
                     if (prefs.getLong("since", 0L) == 0L) prefs.edit().putLong("since", System.currentTimeMillis()).apply()
                     emit(JSONObject().put("type", "state").put("state", "on"))
+                    if (!iceTest) updVm.check()   // VPN может быть нужен, чтобы дотянуться до сервера обновлений
                 }
                 AppConfig.MSG_STATE_NOT_RUNNING, AppConfig.MSG_STATE_STOP_SUCCESS -> {
                     // 1.2.7: был включён и остановился сам (не пользователь и не приложение) — «обрыв сессии»; фильтры — в ScTelemetry
@@ -344,7 +354,27 @@ class ScActivity : ComponentActivity() {
             v.setPadding(i.left, i.top, i.right, i.bottom)
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
+        // 1.5.0: заставка обновления поверх главного экрана (пока идёт проверка, загрузка или установка)
+        frame.addView(
+            ComposeView(this).apply {
+                setContent {
+                    SiberiaArcticTheme {
+                        val st by updVm.state.collectAsStateWithLifecycle()
+                        ScUpdateOverlay(st, onLater = updVm::later, onContinue = updVm::dismissError)
+                    }
+                }
+            },
+            android.widget.FrameLayout.LayoutParams(-1, -1),
+        )
         setContentView(frame)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { updVm.effects.collect { updHandle(it) } }
+                launch { updVm.state.collect { updMirrorToPage(it) } }
+            }
+        }
+        // проверка при запуске — только на холодном старте (не при повороте экрана) и не в тестовой сборке
+        if (savedInstanceState == null && !iceTest) updVm.gate()
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -446,8 +476,8 @@ class ScActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // upd_v1: вернулись из настроек с разрешением — сразу открываем установщик
-        if (updPending && updCanInstall()) { updPending = false; updFile?.let { updInstall(it) } }
-        updCheckNative()
+        updVm.onResumed()
+        if (!iceTest) updVm.check()
         MessageHelper.sendMsg2Service(this, AppConfig.MSG_REGISTER_CLIENT, "")
         syncToken()
         // 1.2.7: сбой случился, пока приложение было в фоне, и VPN сейчас не включён — показываем код обращения (10 минут)
@@ -716,8 +746,22 @@ class ScActivity : ComponentActivity() {
                     }
                 }
                 if (go && !hasSubNow()) runCatching { restoreKeyIfMissing() }
-                if (go && hasSubNow()) runCatching { refreshSubIfStale() }
-                if (go && autoMode()) runCatching { pickAuto() }
+                // 1.5.0: знакомая сеть — сразу пробуем сервер, через который здесь уже шёл трафик: без обновления подписки
+                // и без опроса всех серверов. Новая или неопознанная сеть — прежний алгоритм «Авто».
+                val key = if (go && autoMode()) ScNodeMemory.currentKey(this@ScActivity) else null
+                netKey = key
+                val saved = ScNodeMemory.recall(key)
+                val known = ourSub()?.let { MmkvManager.decodeServerList(it.guid) }.orEmpty()
+                val fast = go && autoMode() && saved != null && saved in known
+                if (go && hasSubNow() && !fast) runCatching { refreshSubIfStale() }
+                if (go && autoMode()) {
+                    if (fast) MmkvManager.setSelectServer(saved!!)
+                    else {
+                        if (saved != null) ScNodeMemory.forget(key)     // сервера больше нет в подписке
+                        runCatching { pickAuto() }
+                    }
+                }
+                fastStart = fast
             } finally {
                 preparing = false
             }
@@ -811,19 +855,43 @@ class ScActivity : ComponentActivity() {
      * переходим на следующий по рейтингу сервер (по одному разу каждый), не трогая ключ и токен.
      */
     private fun watchConnect() {
-        if (!autoMode()) return
+        if (!autoMode()) return      // ручной выбор: сервер остаётся тем, что выбрал пользователь
+        val gen = connectGen
+        val keyAtStart = netKey
         lifecycleScope.launch(Dispatchers.IO) {
             val limit = connectTimeoutMs
             val t0 = System.currentTimeMillis()
-            while (!running && System.currentTimeMillis() - t0 < limit) kotlinx.coroutines.delay(300)
+            while (!running && System.currentTimeMillis() - t0 < limit && gen == connectGen) kotlinx.coroutines.delay(300)
+            if (gen != connectGen) return@launch            // «Отключить» или новое подключение — эта попытка устарела
             val sel = MmkvManager.getSelectServer() ?: return@launch
-            val alive = running && (withTimeoutOrNull(limit) { measureOne(sel) } ?: -1L) > 0L
-            if (alive) { triedServers.clear(); return@launch }
-            failoverNext(sel)
+            // успех — только реальный трафик: контрольный запрос через локальный вход ядра, а не статус «Подключено»
+            val alive = running && ScWatchdog.tunnelAlive(limit)
+            if (gen != connectGen) return@launch
+            if (alive) {
+                triedServers.clear()
+                // запоздалый результат прежней сети в историю новой не пишем
+                if (keyAtStart != null && ScNodeMemory.currentKey(this@ScActivity) == keyAtStart) ScNodeMemory.remember(keyAtStart, sel)
+                if (fastStart) { fastStart = false; runCatching { refreshSubIfStale() } }
+                return@launch
+            }
+            if (keyAtStart != null && ScNodeMemory.recall(keyAtStart) == sel) ScNodeMemory.forget(keyAtStart)
+            failoverNext(sel, gen)
         }
     }
 
-    private suspend fun failoverNext(failed: String) {
+    /** Версия попытки подключения: растёт при «Подключить» и «Отключить» — устаревшие проверки и переключения не действуют. */
+    @Volatile
+    private var connectGen = 0
+
+    /** Сеть, в которой начато подключение (ключ из ScNodeMemory), и признак «шли сразу на запомненный сервер». */
+    @Volatile
+    private var netKey: String? = null
+
+    @Volatile
+    private var fastStart = false
+
+    private suspend fun failoverNext(failed: String, gen: Int) {
+        if (gen != connectGen) return
         val sub = ourSub() ?: return
         triedServers.add(failed)
         val list = MmkvManager.decodeServerList(sub.guid).filter { it !in triedServers }
@@ -1004,155 +1072,42 @@ class ScActivity : ComponentActivity() {
         }
     }
 
-    // ── upd_v1: обновление приложения изнутри ──
-    @Volatile private var updBusy = false
-    private var updFile: java.io.File? = null
-    private var updPending = false
+    // ── 1.5.0: обновление приложения (проверка при запуске, загрузка, проверка пакета) — см. ScUpdateViewModel / ScUpdater ──
+    private val updVm: ScUpdateViewModel by viewModels()
 
+    /** Передаём состояние обновления кабинету (его собственная плашка прогресса ждёт события type=update). */
     private fun updEmit(stage: String, pct: Int = 0, text: String = "") {
         emit(JSONObject().put("type", "update").put("stage", stage).put("pct", pct).put("text", text))
-        runOnUiThread { updUi(stage, pct, text) }
     }
 
-    // ── upd_v2: проверка version.json при запуске (не зависит от входа в кабинет) ──
-    private var updDialog: android.app.AlertDialog? = null
-    private var updBar: android.widget.ProgressBar? = null
-    private var updMsg: android.widget.TextView? = null
-    private var updChecked = 0L
-    private var updAskedFor = 0
-
-    private fun updCheckNative() {
-        if (iceTest) return   // тестовая сборка: другой пакет, обновление из прод-канала не предлагаем
-        if (updBusy || System.currentTimeMillis() - updChecked < 30 * 60_000L) return
-        updChecked = System.currentTimeMillis()
-        Thread {
-            runCatching {
-                val c = java.net.URL("https://sibirapp.duckdns.org/app/dl/version.json?t=${System.currentTimeMillis()}")
-                    .openConnection() as java.net.HttpURLConnection
-                c.connectTimeout = 10000; c.readTimeout = 10000
-                c.setRequestProperty("Cache-Control", "no-cache")
-                if (c.responseCode != 200) return@runCatching
-                val j = JSONObject(c.inputStream.bufferedReader().readText())
-                // versionCode на сервере — с префиксом ABI (4000790), у BuildConfig — чистый (790)
-                val srv = (j.optLong("versionCode", 0) % 1_000_000L).toInt()
-                if (srv <= BuildConfig.VERSION_CODE) { updCleanup(); return@runCatching }
-                if (srv == updAskedFor) return@runCatching   // уже спрашивали в этом запуске
-                updAskedFor = srv
-                val v = j.optString("version"); val mb = (j.optLong("size", 0) / 1048576).toInt()
-                val notes = j.optString("notes")
-                runOnUiThread { if (!isFinishing) updAsk(v, mb, notes) }
-            }
-        }.start()
-    }
-
-    private fun updAsk(v: String, mb: Int, notes: String) {
-        updFile = null
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Доступно обновление $v")
-            .setMessage((if (notes.isNotBlank()) notes + "\n\n" else "") + "Скачаем" + (if (mb > 0) " ($mb МБ)" else "") + " и откроем установщик Android. Вход и настройки сохранятся.")
-            .setPositiveButton("Обновить") { _, _ -> updShowProgress(); updRun() }
-            .setNegativeButton("Позже", null)
-            .show()
-    }
-
-    private fun updShowProgress() {
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(pad, pad, pad, 0) }
-        updMsg = android.widget.TextView(this).apply { text = "Подключаюсь…" }
-        updBar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-        box.addView(updMsg); box.addView(updBar)
-        updDialog = android.app.AlertDialog.Builder(this).setTitle("Обновление").setView(box)
-            .setNegativeButton("Скрыть", null).show()
-    }
-
-    private fun updUi(stage: String, pct: Int, text: String) {
-        val d = updDialog ?: return
-        when (stage) {
-            "download" -> { updBar?.progress = pct; updMsg?.text = "Скачиваю… $pct%" }
-            "perm" -> updMsg?.text = "Разреши установку для Siberia Connect в настройках и вернись — установка продолжится сама"
-            "install" -> { updBar?.progress = 100; updMsg?.text = "Подтверди установку в окне Android" }
-            "error" -> { updMsg?.text = text; d.setButton(android.app.AlertDialog.BUTTON_POSITIVE, "Повторить") { _, _ -> updShowProgress(); updRun() } }
+    private fun updMirrorToPage(st: ScUpdateUiState) {
+        when (st.phase) {
+            UpdatePhase.Downloading -> updEmit("download", st.progress)
+            UpdatePhase.NeedPermission -> updEmit("perm")
+            UpdatePhase.InstallerOpen -> updEmit("install")
+            UpdatePhase.Failed -> updEmit("error", text = getString(
+                when (st.error) {
+                    UpdateError.Corrupt -> R.string.sc_upd_err_corrupt
+                    UpdateError.Rejected -> R.string.sc_upd_err_rejected
+                    UpdateError.InstallerMissing -> R.string.sc_upd_err_installer
+                    else -> R.string.sc_upd_err_network
+                }
+            ))
+            UpdatePhase.Checking, UpdatePhase.Hidden -> Unit
         }
     }
 
-    /** Удаляет скачанные ранее APK (старая папка upd тоже). */
-    private fun updCleanup() {
-        runCatching {
-            java.io.File(cacheDir, "updates").deleteRecursively()
-            java.io.File(cacheDir, "upd").deleteRecursively()
-        }
-    }
-
-    private fun updCanInstall(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
-
-    private fun updInstall(f: java.io.File) {
-        if (!updCanInstall()) {
-            updPending = true
-            updEmit("perm")
-            runOnUiThread {
-                runCatching { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
-            }
-            return
-        }
-        runOnUiThread {
-            runCatching {
-                val uri = androidx.core.content.FileProvider.getUriForFile(this@ScActivity, "$packageName.scupdate", f)
+    private fun updHandle(effect: ScUpdateEffect) {
+        when (effect) {
+            is ScUpdateEffect.Install -> runCatching {
+                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.scupdate", effect.file)
                 startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                updEmit("install")
-            }.onFailure { updEmit("error", text = "Не удалось открыть установщик Android") }
+            }.onFailure { updVm.installerFailed() }
+            ScUpdateEffect.OpenInstallSettings -> runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            }.onFailure { updVm.installerFailed() }
         }
-    }
-
-    private fun updRun() {
-        updFile?.let { if (it.exists()) { updInstall(it); return } }
-        if (updBusy) return
-        updBusy = true
-        Thread {
-            try {
-                updCleanup()
-                val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
-                val tmp = java.io.File(dir, "dl.part")
-                val c = java.net.URL("https://sibirapp.duckdns.org/app/dl/SiberiaConnect.apk?t=${System.currentTimeMillis()}").openConnection() as java.net.HttpURLConnection
-                c.connectTimeout = 15000
-                c.readTimeout = 30000
-                c.setRequestProperty("Cache-Control", "no-cache")
-                if (c.responseCode != 200) throw Exception("сервер ответил ${c.responseCode}")
-                val total = c.contentLength.toLong()
-                c.inputStream.use { inp ->
-                    tmp.outputStream().use { out ->
-                        val buf = ByteArray(65536)
-                        var done = 0L
-                        var last = -1
-                        while (true) {
-                            val n = inp.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            if (total > 0) {
-                                val p = (done * 100 / total).toInt()
-                                if (p != last) { last = p; updEmit("download", p) }
-                            }
-                        }
-                    }
-                }
-                // это точно наше приложение; подпись при установке Android сверит сам — чужой APK поверх не встанет
-                if (packageManager.getPackageArchiveInfo(tmp.path, 0)?.packageName != packageName) {
-                    tmp.delete()
-                    throw Exception("файл обновления повреждён")
-                }
-                val f = java.io.File(dir, "SiberiaConnect.apk")
-                f.delete()
-                if (!tmp.renameTo(f)) throw Exception("не удалось сохранить файл")
-                updFile = f
-                updInstall(f)
-            } catch (e: Exception) {
-                updEmit("error", text = "Не удалось скачать обновление: " + (e.message ?: "проверь интернет"))
-            } finally {
-                updBusy = false
-            }
-        }.start()
     }
 
     // ── link_v1: вход по ссылке из бота ──
@@ -1243,11 +1198,13 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun connect() {
+            connectGen++     // 1.5.0: новая попытка — проверки предыдущей устарели
             connectFlow()   // 1.1.0: статус → ключ → «Авто» → запуск
         }
 
         @JavascriptInterface
         fun disconnect() {
+            connectGen++     // 1.5.0: «Отключить» отменяет и восстановление связи
             if (preparing) cancelFlow = true
             runOnUiThread { LauncherManager.stopService(this@ScActivity) }
         }
@@ -1479,7 +1436,7 @@ class ScActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun installUpdate() { if (!iceTest) updRun() }
+        fun installUpdate() { if (!iceTest) runOnUiThread { updVm.manual() } }
 
         @JavascriptInterface
         fun advanced() {

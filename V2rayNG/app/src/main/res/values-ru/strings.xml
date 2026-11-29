@@ -603,4 +603,15 @@
     <string name="sc_auth_help_title">Как получить мастер-ключ?</string>
     <string name="sc_auth_help_body">1. Откройте наш Telegram-бот @SibirConnectBot (раздел «Мой ключ») или личный кабинет на сайте sibir-cloud-api.site/account.\n2. Скопируйте ваш персональный мастер-ключ и вставьте его в это окно.\n\nОдин мастер-ключ работает на всех ваших устройствах (телефон, ТВ, ПК).</string>
     <string name="sc_auth_help_close">Понятно</string>
+    <string name="sc_upd_checking">Проверяю обновления…</string>
+    <string name="sc_upd_downloading">Скачиваю обновление %1$s</string>
+    <string name="sc_upd_progress">%1$d%%</string>
+    <string name="sc_upd_later">Позже</string>
+    <string name="sc_upd_permission">Разрешите установку из Siberia Connect в настройках и вернитесь — установка продолжится.</string>
+    <string name="sc_upd_install">Подтвердите установку в окне Android</string>
+    <string name="sc_upd_err_network">Не удалось скачать обновление. Проверьте интернет.</string>
+    <string name="sc_upd_err_corrupt">Файл обновления повреждён и отклонён.</string>
+    <string name="sc_upd_err_rejected">Обновление не прошло проверку и отклонено.</string>
+    <string name="sc_upd_err_installer">Не удалось открыть установщик Android.</string>
+    <string name="sc_upd_continue">Продолжить</string>
 </resources>

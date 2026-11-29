@@ -167,7 +167,13 @@ class ScWatchdog(private val reload: () -> Boolean) {
             val wantBulk = forceBulk || (!extra && tickN % 5 == 0)
             if (!wantBulk) return
             forceBulk = false
-            if (bulkOk()) { bulkFails = 0; return }
+            val keyBefore = ScNodeMemory.currentKey(ctx)
+            if (bulkOk()) {
+                bulkFails = 0
+                // трафик реально прошёл: запоминаем сервер для этой сети (если сеть за время проверки не сменилась)
+                if (keyBefore != null && ScNodeMemory.currentKey(ctx) == keyBefore) ScNodeMemory.remember(keyBefore, sel)
+                return
+            }
             if (++bulkFails < 2) return
             bulkFails = 0
             LogUtil.i("ScWatchdog", "204 проходит, а объём обрывается — переключаюсь")
@@ -180,10 +186,14 @@ class ScWatchdog(private val reload: () -> Boolean) {
             ScTelemetry.report(ctx, ScTelemetryGate.NO_TRAFFIC, ScTelemetry.locationOf(sel))     // фон: сам отсеет «нет интернета»
         }
         if (System.currentTimeMillis() - lastFailover < 180_000L) return
+        // сервер, отказавший в этой сети, из памяти убираем; если для сети есть другой запомненный и он отвечает — берём его
+        val key = ScNodeMemory.currentKey(ctx)
+        if (ScNodeMemory.recall(key) == sel) ScNodeMemory.forget(key)
+        val remembered = ScNodeMemory.recall(key)?.takeIf { it != sel && it in list }
         val others = list.filter { it != sel }
             .map { g -> scope.async { g to measure(ctx, g) } }.awaitAll()
             .filter { it.second > 0 }
-        val best = others.minByOrNull { it.second } ?: return      // никто не отвечает — скорее всего, нет интернета
+        val best = others.firstOrNull { it.first == remembered } ?: others.minByOrNull { it.second } ?: return      // никто не отвечает — скорее всего, нет интернета
         lastFailover = System.currentTimeMillis()
         LogUtil.i("ScWatchdog", "сервер не отвечает, переключаюсь (${best.second} мс)")
         MmkvManager.setSelectServer(best.first)
@@ -191,6 +201,32 @@ class ScWatchdog(private val reload: () -> Boolean) {
     }
 
     companion object {
+        /**
+         * 1.5.0: контрольный запрос через запущенное ядро (локальный SOCKS-вход; само приложение из VPN исключено, поэтому
+         * обычный запрос туннель не проверит). Повторяем до [timeoutMs]; true — ответ получен, трафик действительно идёт.
+         */
+        fun tunnelAlive(timeoutMs: Long): Boolean {
+            if (SettingsManager.getSocksUsername() != null) return true   // с логином не проверяем — не рискуем ложной тревогой
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", SettingsManager.getSocksPort()))
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                val left = deadline - System.currentTimeMillis()
+                if (left < 400L) return false
+                try {
+                    val c = URL(SettingsManager.getDelayTestUrl()).openConnection(proxy) as HttpURLConnection
+                    c.connectTimeout = minOf(left, 2500L).toInt()
+                    c.readTimeout = minOf(left, 2500L).toInt()
+                    try {
+                        if (c.responseCode in 200..299) return true
+                    } finally {
+                        c.disconnect()
+                    }
+                } catch (_: Exception) {
+                }
+                Thread.sleep(300)
+            }
+        }
+
         private const val BULK_BYTES = 120_000
         private val BULK_URLS = listOf(
             "https://speed.cloudflare.com/__down?bytes=131072",

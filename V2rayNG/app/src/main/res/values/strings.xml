@@ -600,4 +600,15 @@
     <string name="sc_auth_help_title">How do I get a master key?</string>
     <string name="sc_auth_help_body">1. Open our Telegram bot @SibirConnectBot (the “My key” section) or your account on the website sibir-cloud-api.site/account.\n2. Copy your personal master key and paste it here.\n\nOne master key works on all your devices (phone, TV, PC).</string>
     <string name="sc_auth_help_close">Got it</string>
+    <string name="sc_upd_checking">Checking for updates…</string>
+    <string name="sc_upd_downloading">Downloading update %1$s</string>
+    <string name="sc_upd_progress">%1$d%%</string>
+    <string name="sc_upd_later">Later</string>
+    <string name="sc_upd_permission">Allow installing from Siberia Connect in the settings, then come back — the installation will continue.</string>
+    <string name="sc_upd_install">Confirm the installation in the Android window</string>
+    <string name="sc_upd_err_network">Could not download the update. Check your internet connection.</string>
+    <string name="sc_upd_err_corrupt">The update file is damaged and was discarded.</string>
+    <string name="sc_upd_err_rejected">The update did not pass verification and was discarded.</string>
+    <string name="sc_upd_err_installer">Could not open the Android installer.</string>
+    <string name="sc_upd_continue">Continue</string>
 </resources>
