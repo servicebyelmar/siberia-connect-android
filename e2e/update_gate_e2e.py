@@ -218,8 +218,9 @@ NET_NOTE = []
 def http_get(host, path):
     """HTTP GET из эмулятора: пробуем несколько утилит (в образе может не быть какой-то из них)."""
     cmds = [
-        "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | toybox nc -w 10 %s 80" % (path, host, host),
-        "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, host),
+        # stdin держим открытым (sleep): иначе nc завершается раньше, чем придёт ответ
+        "(printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n'; sleep 6) | toybox nc %s 80" % (path, host, host),
+        "(printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n'; sleep 6) | nc %s 80" % (path, host, host),
         "toybox wget -q -O - -T 10 http://%s%s" % (host, path),
         "curl -s -m 10 http://%s%s" % (host, path),
     ]
@@ -400,6 +401,7 @@ def main():
         if hit:
             tap(hit); time.sleep(4)
             nodes = dump(); dismiss(nodes)
+            time.sleep(25)      # первый запуск: приложение заводит гостевой аккаунт и получает ключ
             rec("N4a", "«Позже» закрывает заставку", not re.search(OVERLAY, " ".join(labels(nodes))) and PKG in focus(), focus()[:70])
             up = vpn_connect()        # то же действие, что кнопка «Подключить»
             time.sleep(10)
@@ -415,7 +417,8 @@ def main():
 
         fresh(OLD, allow_install=False)
         start()
-        hit, nodes = wait_ui(r"Allow installing from Siberia|Разрешите установку", 240)
+        # клиент скачал файл, показал подсказку и сразу открыл настройки «установка из этого источника» — ждём любое из двух
+        hit, nodes = wait_ui(r"Allow installing from Siberia|Разрешите установку|Allow from this source", 240)
         shot("n5_perm")
         rec("N5a", "без разрешения: клиент скачал файл и просит разрешить установку", bool(hit), "метки: " + ", ".join(labels(nodes)[:6]))
         if hit:
