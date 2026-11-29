@@ -254,20 +254,21 @@ jobs:
           sha256sum old.apk
           # публичный APK, сохранённый до смены канала (исходная версия для старого апдейтера), и текущий опубликованный пакет
           curl -fsS https://sibir-cloud-api.site/dl/version.json -o version.json
-          curl -fsS "https://sibir-cloud-api.site/dl/${{ inputs.e2e_public_file || 'SiberiaConnect-1.4.3.apk' }}" -o public.apk
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect-1.4.3.apk -o pub143.apk
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect-1.5.0.apk -o pub150.apk
           curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect.apk -o new.apk
           want=$(python3 -c "import json;print(json.load(open('version.json'))['sha256'])")
           [ "$(sha256sum new.apk | cut -d' ' -f1)" = "$want" ] || { echo "SHA-256 опубликованного не совпал с каналом"; exit 1; }
-          sha256sum public.apk new.apk
+          sha256sum pub143.apk pub150.apk new.apk
 
       - name: Emulator and scenarios
         uses: reactivecircus/android-emulator-runner@v2
         env:
           OLD_APK: ${{ github.workspace }}/apks/old.apk
-          PUBLIC_APK: ${{ github.workspace }}/apks/public.apk
+          PUB143_APK: ${{ github.workspace }}/apks/pub143.apk
+          PUB150_APK: ${{ github.workspace }}/apks/pub150.apk
           NEW_APK: ${{ github.workspace }}/apks/new.apk
           OUT: ${{ github.workspace }}/e2e_out
-          WAIT_FOR_VERSION: ${{ inputs.e2e_wait_for }}
         with:
           api-level: 34
           target: google_apis

@@ -54,6 +54,12 @@ object ScUpdater {
 
     fun isNewer(meta: Meta, installedCode: Int): Boolean = meta.versionCode > installedCode
 
+    /**
+     * Версия установленного приложения в тех же единицах, что и канал (797, 798…). У собранного APK versionCode с префиксом ABI
+     * (4000798), а BuildConfig.VERSION_CODE может отдавать и его — берём остаток от деления в любом случае.
+     */
+    fun normalizeInstalled(code: Long): Int = (code % CODE_MOD).toInt()
+
     /** Читает version.json: пробует адреса по очереди и укладывается в [budgetMs] целиком. null — ничего не вышло. */
     fun fetchMeta(
         budgetMs: Long,
