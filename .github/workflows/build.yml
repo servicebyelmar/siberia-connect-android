@@ -11,6 +11,10 @@ on:
         description: "E2E: versionName «прежней» сборки (пусто — релизный)"
         required: false
         type: string
+      e2e_old_run:
+        description: "E2E: run id сборки «прежней» версии (artifact universal-apk) — запустить проверку обновления в эмуляторе"
+        required: false
+        type: string
       release_tag:
         required: false
         type: string
@@ -217,3 +221,50 @@ jobs:
           tag: ${{ inputs.release_tag }}
           file_glob: true
           prerelease: true
+
+  # Обновление при запуске в эмуляторе (ручной запуск с e2e_old_run): «прежняя» сборка (тот же код с меньшей версией,
+  # подписана тем же ключом) обновляется опубликованным пакетом по боевому каналу.
+  update-gate-e2e:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_old_run != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Fetch previous build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p apks && cd apks
+          gh run download ${{ inputs.e2e_old_run }} --repo "$GITHUB_REPOSITORY" --name universal-apk --dir old
+          cp "$(find old -name "*.apk" | head -1)" old.apk
+          sha256sum old.apk
+
+      - name: Emulator and scenarios
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OLD_APK: ${{ github.workspace }}/apks/old.apk
+          OUT: ${{ github.workspace }}/e2e_out
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          ram-size: 4096M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -dns-server 8.8.8.8,1.1.1.1
+          script: python3 e2e/update_gate_e2e.py
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-out
+          path: e2e_out
+          if-no-files-found: ignore

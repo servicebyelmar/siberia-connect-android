@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,8 @@ fun ScUpdateOverlay(state: ScUpdateUiState, onLater: () -> Unit, onContinue: () 
         Modifier
             .fillMaxSize()
             .background(SiberiaColors.Bg)
+            // экран перекрывает WebView: касания не должны проходить к нему, пока идёт проверка или загрузка
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
