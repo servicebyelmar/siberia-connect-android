@@ -126,7 +126,7 @@ def net(on):
 
 def fresh(apk, allow_install=True):
     adb("uninstall", PKG)
-    out = adb("install", "-r", apk, timeout=300)
+    out = adb("install", "-r", "-g", apk, timeout=300)      # -g: разрешения (уведомления) выданы, окно разрешений не перекрывает заставку
     if allow_install:
         sh("cmd appops set %s REQUEST_INSTALL_PACKAGES allow" % PKG)
     return out
