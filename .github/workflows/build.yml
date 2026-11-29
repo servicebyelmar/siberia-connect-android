@@ -94,7 +94,7 @@ jobs:
         fileName: "android_keystore.jks"
         encodedString: ${{ secrets.APP_KEYSTORE_BASE64 }}
 
-    - name: Unit tests (Siberia Connect: auth, update channel, node memory)
+    - name: Unit tests (Siberia Connect auth, update channel, node memory)
       run: |
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
