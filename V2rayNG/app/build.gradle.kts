@@ -14,8 +14,9 @@ android {
         applicationId = "com.siberiaconnect.vpn"
         minSdk = 24
         targetSdk = 37
-        versionCode = 798
-        versionName = "1.5.0"
+        // E2E: сборка «прежней» версии для проверки обновления — -PscVersionCode=… -PscVersionName=… (по умолчанию — релизные значения)
+        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 798
+        versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.5.0"
         buildConfigField("boolean", "ICE_UI", "false")
         buildConfigField("boolean", "ICE_TEST", "false")
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")

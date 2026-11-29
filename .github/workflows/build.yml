@@ -3,6 +3,14 @@ name: Build APK
 on:
   workflow_dispatch:
     inputs:
+      sc_version_code:
+        description: "E2E: versionCode «прежней» сборки (пусто — релизный)"
+        required: false
+        type: string
+      sc_version_name:
+        description: "E2E: versionName «прежней» сборки (пусто — релизный)"
+        required: false
+        type: string
       release_tag:
         required: false
         type: string
@@ -114,7 +122,7 @@ jobs:
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew assemblePlaystoreMobileRelease assemblePlaystoreTvRelease assemblePlaystoreIcetestRelease -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
+        ./gradlew assemblePlaystoreMobileRelease assemblePlaystoreTvRelease assemblePlaystoreIcetestRelease -PscVersionCode=${{ inputs.sc_version_code }} -PscVersionName=${{ inputs.sc_version_name }} -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
     
     - name: Publish release APK (release/android-* branches)
       if: ${{ success() && startsWith(github.ref, 'refs/heads/release/android-') }}
