@@ -15,6 +15,10 @@ on:
         description: "E2E: run id сборки «прежней» версии (artifact universal-apk) — запустить проверку обновления в эмуляторе"
         required: false
         type: string
+      e2e_public_file:
+        description: "E2E: имя сохранённого публичного APK (по умолчанию SiberiaConnect-1.4.3.apk)"
+        required: false
+        type: string
       release_tag:
         required: false
         type: string
@@ -244,11 +248,20 @@ jobs:
           gh run download ${{ inputs.e2e_old_run }} --repo "$GITHUB_REPOSITORY" --name universal-apk --dir old
           cp "$(find old -name "*.apk" | head -1)" old.apk
           sha256sum old.apk
+          # публичный APK, сохранённый до смены канала (исходная версия для старого апдейтера), и текущий опубликованный пакет
+          curl -fsS https://sibir-cloud-api.site/dl/version.json -o version.json
+          curl -fsS "https://sibir-cloud-api.site/dl/${{ inputs.e2e_public_file || 'SiberiaConnect-1.4.3.apk' }}" -o public.apk
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect.apk -o new.apk
+          want=$(python3 -c "import json;print(json.load(open('version.json'))['sha256'])")
+          [ "$(sha256sum new.apk | cut -d' ' -f1)" = "$want" ] || { echo "SHA-256 опубликованного не совпал с каналом"; exit 1; }
+          sha256sum public.apk new.apk
 
       - name: Emulator and scenarios
         uses: reactivecircus/android-emulator-runner@v2
         env:
           OLD_APK: ${{ github.workspace }}/apks/old.apk
+          PUBLIC_APK: ${{ github.workspace }}/apks/public.apk
+          NEW_APK: ${{ github.workspace }}/apks/new.apk
           OUT: ${{ github.workspace }}/e2e_out
         with:
           api-level: 34
