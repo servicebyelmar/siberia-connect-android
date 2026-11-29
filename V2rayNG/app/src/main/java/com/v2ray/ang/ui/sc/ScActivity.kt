@@ -716,6 +716,7 @@ class ScActivity : ComponentActivity() {
                     }
                 }
                 if (go && !hasSubNow()) runCatching { restoreKeyIfMissing() }
+                if (go && hasSubNow()) runCatching { refreshSubIfStale() }
                 if (go && autoMode()) runCatching { pickAuto() }
             } finally {
                 preparing = false
@@ -761,6 +762,24 @@ class ScActivity : ComponentActivity() {
 
     /** Серверы, уже опробованные в текущей попытке подключения (для автопереключения). */
     private val triedServers = HashSet<String>()
+
+    /**
+     * Фоновое обновление подписки (WorkManager) на части телефонов не доходит: система убивает задачу, а без VPN адрес
+     * подписок может не открываться. Поэтому перед подключением сами обновляем список, если он старше 10 минут.
+     * Сеть недоступна — остаётся прежний список; сервер вернул только заглушку — пробуем сохранённый ключ по резервному адресу.
+     */
+    private fun refreshSubIfStale() {
+        val sub = ourSub() ?: return
+        if (System.currentTimeMillis() - sub.subscription.lastUpdated < 10 * 60_000L) return
+        AngConfigManager.updateConfigViaSub(sub)
+        if (placeholderOnly()) {
+            val k = ScSecureStore.key(this)
+            if (k.isNotEmpty() && ScLock.isAllowedSubUrl(k)) applySubAny(k)
+        }
+        val list = ourSub()?.let { MmkvManager.decodeServerList(it.guid) }.orEmpty()
+        val sel = MmkvManager.getSelectServer()
+        if (list.isNotEmpty() && (sel == null || !list.contains(sel))) MmkvManager.setSelectServer(list.first())
+    }
 
     private suspend fun pickAuto() {
         val sub = ourSub() ?: return
