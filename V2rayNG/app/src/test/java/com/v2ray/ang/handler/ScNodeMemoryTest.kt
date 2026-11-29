@@ -68,4 +68,12 @@ class ScNodeMemoryTest {
         assertNull(ScNodeMemory.resolve(ScNodeMemory.Saved("x", ""), listOf("a1")) { names[it] })
         assertNull(ScNodeMemory.resolve(null, listOf("a1")) { names[it] })
     }
+
+    @Test
+    fun resolve_namesakes_withChangedGuid_fallBackToNormalAutoselect() {
+        val twin = mapOf("a1" to "Буран", "b2" to "Буран", "c3" to "Тайга")
+        assertNull(ScNodeMemory.resolve(ScNodeMemory.Saved("old-guid", "Буран"), listOf("a1", "b2", "c3")) { twin[it] })
+        // прежний GUID на месте — берём именно его, даже если есть одноимённый
+        assertEquals("b2", ScNodeMemory.resolve(ScNodeMemory.Saved("b2", "Буран"), listOf("a1", "b2", "c3")) { twin[it] })
+    }
 }

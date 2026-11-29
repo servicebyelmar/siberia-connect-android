@@ -82,12 +82,14 @@ object ScNodeMemory {
         return if (i < 0) Saved(v, "") else Saved(v.substring(0, i), v.substring(i + 1))
     }
 
-    /** Сервер из текущего списка по записи: сначала по GUID, затем по названию. null — такого сервера уже нет. Чистая функция. */
+    /** Сервер из текущего списка по записи: сначала по GUID, затем по названию (только единственное совпадение). null — такого сервера уже нет. Чистая функция. */
     fun resolve(saved: Saved?, guids: List<String>, remarksOf: (String) -> String?): String? {
         if (saved == null) return null
         if (saved.guid in guids) return saved.guid
         if (saved.remarks.isEmpty()) return null
-        return guids.firstOrNull { remarksOf(it) == saved.remarks }
+        // GUID сменился: по названию — только при единственном совпадении; одноимённых несколько — обычный автовыбор
+        val same = guids.filter { remarksOf(it) == saved.remarks }
+        return if (same.size == 1) same[0] else null
     }
 
     /** Запоминаем рабочий сервер для сети; список сетей ограничен — старые записи вытесняются. */

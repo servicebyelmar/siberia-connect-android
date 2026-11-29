@@ -204,6 +204,17 @@ def apk_cache_stamp():
     return sh("stat -c '%%s %%Y' /data/data/%s/cache/updates/SiberiaConnect.apk 2>/dev/null" % PKG).strip()
 
 
+def rx_total():
+    """Принято байт по всем сетевым интерфейсам эмулятора (по счётчикам ядра): сетевое доказательство «скачивание не начиналось заново»."""
+    out = sh("for f in /sys/class/net/*/statistics/rx_bytes; do n=${f%/statistics/rx_bytes}; echo ${n##*/} $(cat $f); done")
+    total = 0
+    for line in out.splitlines():
+        m = re.match(r"(\S+) (\d+)$", line.strip())
+        if m and m.group(1) not in ("lo",) and not m.group(1).startswith("tun"):
+            total += int(m.group(2))
+    return total
+
+
 def http_get(host, path):
     cmd = "printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, host)
     return sh(cmd, timeout=40)
@@ -304,11 +315,15 @@ def main():
                 granted = grant_via_settings()
                 rec("B2", "клиент запросил разрешение на установку из этого источника; пройдено как пользователь (настройки → переключатель → назад)", granted)
                 stamp1 = apk_cache_stamp()
+                rx1, ts1 = rx_total(), int(time.time())
                 b, nodes = wait_installer(r"^(Update|Install|Обновить|Установить)$")
                 shot("b_installer")
                 stamp2 = apk_cache_stamp()
+                rx2, ts2 = rx_total(), int(time.time())
+                log("TS permission_returned=%d installer_opened=%d (для сверки с журналом сервера)" % (ts1, ts2))
                 rec("B3", "после возврата установка продолжилась скачанным файлом: открыт установщик Android", bool(b), "метки: " + ", ".join(labels(nodes)[:6]))
-                rec("B4", "APK повторно не скачивался (файл в кеше тот же: размер и время не менялись)", bool(stamp1) and stamp1 == stamp2, "%s → %s" % (stamp1, stamp2))
+                rec("B4", "APK повторно не скачивался: после возврата из настроек принято %.2f МБ (APK ≈ 70 МБ), файл в кеше тот же" % ((rx2 - rx1) / 1048576.0),
+                    bool(b) and (rx2 - rx1) < 8 * 1048576 and stamp1 == stamp2, "rx %d → %d; кеш %s → %s; окно %d–%d" % (rx1, rx2, stamp1, stamp2, ts1, ts2))
                 if b:
                     tap(b)
                     rec("B5", "клиент обновлён поверх до опубликованной версии", wait_version(want), "версия %s" % version())
@@ -401,9 +416,13 @@ def main():
         if hit:
             rec("N5b", "открыты настройки; разрешение включено как пользователь", grant_via_settings())
             s1 = apk_cache_stamp()
+            rx1, ts1 = rx_total(), int(time.time())
             b, nodes = wait_installer(r"^(Update|Install|Обновить|Установить)$", 120)
             s2 = apk_cache_stamp()
-            rec("N5c", "после возврата из настроек установка продолжилась с уже скачанным файлом (без новой загрузки)", bool(b) and s1 == s2, "%s → %s" % (s1, s2))
+            rx2, ts2 = rx_total(), int(time.time())
+            log("TS n5 permission_returned=%d installer_opened=%d" % (ts1, ts2))
+            rec("N5c", "после возврата из настроек установка продолжилась с уже скачанным файлом: сеть почти не использовалась (%.2f МБ)" % ((rx2 - rx1) / 1048576.0),
+                bool(b) and (rx2 - rx1) < 8 * 1048576 and s1 == s2, "rx %d → %d; кеш %s → %s; окно %d–%d" % (rx1, rx2, s1, s2, ts1, ts2))
             if b:
                 tap(b)
                 rec("N5d", "версия обновлена", wait_version(want), "версия %s" % version())
