@@ -1,6 +1,7 @@
 package com.v2ray.ang.ui.sc
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.BuildConfig
@@ -100,6 +101,7 @@ class ScUpdateViewModel internal constructor(
             val meta = backend.fetch(budgetMs)
             if (meta == null) { hide(); return@launch }
             lastOkAt = clock()
+            Log.i("ScUpdater", "версия: установлено ${backend.installedCode}, в канале ${meta.versionCode}, отказ в сеансе $declinedCode")
             if (!ScUpdater.isNewer(meta, backend.installedCode)) { backend.cleanup(); hide(); return@launch }
             if (!manual && meta.versionCode == declinedCode) { hide(); return@launch }
             currentCode = meta.versionCode
@@ -186,7 +188,10 @@ class ScUpdateViewModel internal constructor(
     }
 
     private class RealBackend(private val app: Application) : ScUpdateBackend {
-        override val installedCode: Int get() = BuildConfig.VERSION_CODE
+        // реальный versionCode установленного пакета (с префиксом ABI) приводим к единицам канала: 4000798 → 798
+        override val installedCode: Int get() = ScUpdater.normalizeInstalled(
+            runCatching { app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode }.getOrDefault(BuildConfig.VERSION_CODE.toLong())
+        )
         private val dir get() = File(app.cacheDir, "updates")
         override fun fetch(budgetMs: Long) = ScUpdater.fetchMeta(budgetMs)
         override fun download(meta: ScUpdater.Meta, onProgress: (Int) -> Unit, cancelled: () -> Boolean) =

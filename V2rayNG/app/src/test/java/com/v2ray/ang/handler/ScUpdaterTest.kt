@@ -90,6 +90,15 @@ class ScUpdaterTest {
     }
 
     @Test
+    fun normalizeInstalled_stripsAbiPrefix() {
+        assertEquals(798, ScUpdater.normalizeInstalled(4000798L))
+        assertEquals(798, ScUpdater.normalizeInstalled(798L))
+        val m = ScUpdater.parseMeta(metaJson(code = 4000799))!!
+        assertTrue(ScUpdater.isNewer(m, ScUpdater.normalizeInstalled(4000798L)))    // 1.5.1 новее установленной 1.5.0
+        assertFalse(ScUpdater.isNewer(m, ScUpdater.normalizeInstalled(4000799L)))
+    }
+
+    @Test
     fun fetch_usesSecondHost_whenFirstIsDown() {
         val dead = server { Triple(503, ByteArray(0), null) }
         val ok = server { Triple(200, metaJson().toByteArray(), null) }
