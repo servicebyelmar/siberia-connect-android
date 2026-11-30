@@ -198,6 +198,52 @@ jobs:
           ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/SiberiaConnectTV_*arm64-v8a*.apk
           ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/SiberiaConnectTV_*armeabi-v7a*.apk
 
+  svoi-tv-smoke:
+    needs: build
+    if: github.ref == 'refs/heads/feat/svoi-tv'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Download TV APK
+        uses: actions/download-artifact@v8
+        with:
+          name: tv-universal-apk
+          path: tvdl
+
+      - name: Prepare APK
+        run: |
+          mkdir -p apk
+          cp "$(find tvdl -name '*.apk' | head -1)" apk/tv.apk
+          sha256sum apk/tv.apk
+
+      - name: Emulator Android TV smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          disable-animations: true
+          ram-size: 3072M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -dns-server 8.8.8.8,1.1.1.1
+          script: bash e2e/svoi_tv_smoke.sh
+
+      - name: Upload smoke results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: svoi-tv-smoke
+          path: smoke_out
+          if-no-files-found: ignore
+
   sign-and-release:
     needs: build
     runs-on: ubuntu-26.04
