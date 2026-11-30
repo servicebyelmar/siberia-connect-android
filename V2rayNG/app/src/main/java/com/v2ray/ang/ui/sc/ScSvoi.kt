@@ -1,0 +1,251 @@
+package com.v2ray.ang.ui.sc
+
+import android.content.SharedPreferences
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+
+/**
+ * 1.6.0 «Свои»: помощь близкому на Android TV. Протокол: запрос → предложение помощника → согласие на экране ТВ →
+ * ОДНА попытка применения → проверка трафика через туннель → итог обоим. Всё общение с сервером — /app/api/v1/svoi/tv/*
+ * (сессия этого ТВ). Приложение не идёт через свой VPN (addDisallowedApplication), поэтому «API доступен» ничего не говорит о
+ * туннеле: туннель проверяется отдельным запросом через локальный SOCKS ядра (см. [ScSvoiDevice.tunnelEgress]).
+ * Ключи, домены, трафик и адреса на сервер не отправляются — только имена узлов и результат (ok / время ответа / причина).
+ */
+object ScSvoiNet {
+    enum class Diag { NO_NETWORK, API_DOWN, VPN_OFF, TUNNEL_OK, TUNNEL_BROKEN }
+
+    /** Туннель подтверждён, только если внешний адрес через SOCKS ядра получен и отличается от адреса в обход туннеля. */
+    fun verifyTunnel(directEgress: String?, tunnelEgress: String?): Boolean =
+        !directEgress.isNullOrBlank() && !tunnelEgress.isNullOrBlank() && directEgress != tunnelEgress
+
+    fun diagnose(wifiUp: Boolean, apiOk: Boolean, vpnRunning: Boolean, tunnelVerified: Boolean): Diag = when {
+        !wifiUp -> Diag.NO_NETWORK
+        !apiOk -> Diag.API_DOWN
+        !vpnRunning -> Diag.VPN_OFF
+        tunnelVerified -> Diag.TUNNEL_OK
+        else -> Diag.TUNNEL_BROKEN
+    }
+
+    /** Итог по правилам ТЗ; «прежнее работает» — только если возврат выполнен и проверен отдельно. */
+    fun decide(newTunnelOk: Boolean, rolledBack: Boolean, prevTunnelOk: Boolean): String = when {
+        newTunnelOk -> "restored"
+        rolledBack && prevTunnelOk -> "kept_prev"
+        else -> "unknown"
+    }
+
+    fun outcomeText(o: String?): String = when (o) {
+        "restored" -> "Соединение восстановлено"
+        "kept_prev" -> "Не удалось переключить, прежнее соединение работает"
+        else -> "Связь подтвердить не удалось"
+    }
+
+    fun vpnStateOf(d: Diag): String = when (d) {
+        Diag.TUNNEL_OK -> "connected"
+        Diag.TUNNEL_BROKEN -> "no_traffic"
+        else -> "disconnected"
+    }
+
+    fun netStateOf(d: Diag, curNodeOk: Boolean?): String = when {
+        d == Diag.TUNNEL_BROKEN -> "tunnel_broken"
+        d == Diag.TUNNEL_OK -> "ok"
+        curNodeOk == false -> "node_refused"
+        else -> "unknown"
+    }
+}
+
+data class ScSvoiEntry(val name: String, val ok: Boolean, val ms: Long, val why: String = "") {
+    fun json(): JSONObject = JSONObject().put("name", name).put("ok", ok).put("ms", ms).put("why", why)
+}
+
+data class ScSvoiProbeResult(val cur: ScSvoiEntry?, val cands: List<ScSvoiEntry>) {
+    fun json(): JSONObject = JSONObject().put("cur", cur?.json() ?: JSONObject.NULL)
+        .put("cands", JSONArray().also { a -> cands.forEach { a.put(it.json()) } })
+}
+
+/** Всё, что зависит от устройства (ядро, сеть, выбор сервера). В тестах подменяется. */
+interface ScSvoiDevice {
+    fun wifiUp(): Boolean
+    fun running(): Boolean
+    suspend fun probe(): ScSvoiProbeResult
+    /** (guid выбранного сервера, включён ли «Авто») */
+    fun selection(): Pair<String?, Boolean>
+    fun selectByName(name: String): Boolean
+    fun restoreSelection(guid: String?, auto: Boolean)
+    /** Название выбранного сервера сейчас. */
+    fun selectedName(): String?
+    /** Перезапустить/запустить VPN и дождаться запуска. false — не поднялся. */
+    suspend fun restartVpn(): Boolean
+    /** Внешний адрес в обход туннеля (заодно проверка достижимости API). null — API недоступен. */
+    suspend fun directEgress(): String?
+    /** Внешний адрес через локальный SOCKS ядра. null — запрос через туннель не прошёл. */
+    suspend fun tunnelEgress(): String?
+}
+
+interface ScSvoiStore {
+    fun get(k: String): String
+    fun put(k: String, v: String)
+    fun remove(vararg k: String)
+}
+
+class ScSvoiPrefsStore(private val p: SharedPreferences) : ScSvoiStore {
+    override fun get(k: String) = p.getString(k, "").orEmpty()
+    override fun put(k: String, v: String) { p.edit().putString(k, v).apply() }
+    override fun remove(vararg k: String) { p.edit().also { e -> k.forEach { e.remove(it) } }.apply() }
+}
+
+open class ScSvoiApi(private val token: () -> String, private val base: String = "https://${ScActivity.PRIMARY_HOST}/app/api/v1/svoi/tv/") {
+    data class Resp(val http: Int, val json: JSONObject?) {
+        val ok get() = http == 200 && json?.optBoolean("ok") == true
+    }
+
+    open fun call(op: String, body: JSONObject = JSONObject()): Resp = try {
+        val c = URL(base + op).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.connectTimeout = 6000; c.readTimeout = 8000; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("X-App-Token", token())
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        val code = c.responseCode
+        val text = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        c.disconnect()
+        Resp(code, runCatching { JSONObject(text) }.getOrNull())
+    } catch (e: Exception) {
+        Resp(0, null)
+    }
+}
+
+class ScSvoiFlow(
+    private val api: ScSvoiApi,
+    private val dev: ScSvoiDevice,
+    private val store: ScSvoiStore,
+    private val pauseMs: (Long) -> Long = { it },
+) {
+    companion object {
+        const val K_REQ = "req"; const val K_CRID = "crid"; const val K_PHASE = "phase"; const val K_CONSENT = "consent"
+        const val K_NODE = "node"; const val K_PREV = "prev_guid"; const val K_PREV_AUTO = "prev_auto"; const val K_PENDING = "pending_report"
+    }
+
+    sealed class Create {
+        data class Sent(val id: String) : Create()
+        object NoNetwork : Create()
+        object ApiDown : Create()
+        data class Refused(val message: String) : Create()
+    }
+
+    data class St(
+        val http: Int, val status: String, val node: String, val helper: String, val propId: String, val consentId: String,
+        val recheck: Boolean, val outcome: String?, val expiresIn: Int, val active: Boolean, val enabled: Boolean, val present: Boolean,
+    )
+
+    fun activeRequestId(): String = store.get(K_REQ)
+
+    suspend fun create(): Create {
+        if (!dev.wifiUp()) return Create.NoNetwork
+        val direct = dev.directEgress() ?: return Create.ApiDown
+        val running = dev.running()
+        val tunnel = if (running) ScSvoiNet.verifyTunnel(direct, dev.tunnelEgress()) else false
+        val diag = ScSvoiNet.diagnose(true, true, running, tunnel)
+        val probe = dev.probe()
+        var crid = store.get(K_CRID)
+        if (crid.isEmpty()) { crid = UUID.randomUUID().toString().replace("-", "").take(32); store.put(K_CRID, crid) }
+        val r = api.call("help", JSONObject().put("client_req_id", crid).put("vpn_state", ScSvoiNet.vpnStateOf(diag))
+            .put("net_state", ScSvoiNet.netStateOf(diag, probe.cur?.ok)).put("probe", probe.json()))
+        if (r.http == 0) return Create.ApiDown
+        val id = r.json?.optString("id").orEmpty()
+        if (r.ok && id.isNotEmpty()) { store.put(K_REQ, id); return Create.Sent(id) }
+        return Create.Refused(r.json?.optString("error").orEmpty().ifEmpty { "Не удалось отправить запрос" })
+    }
+
+    /** Состояние запроса. null — нет связи с сервером (показываем последнее известное). */
+    fun state(reqId: String = store.get(K_REQ)): St? {
+        val r = api.call("state", JSONObject().put("id", reqId))
+        if (r.http == 0 || r.json == null) return null
+        val j = r.json
+        val q = j.optJSONObject("request")
+        return St(r.http, q?.optString("status").orEmpty(), q?.optString("node").orEmpty(), q?.optString("helper").orEmpty(),
+            q?.optString("prop_id").orEmpty(), q?.optString("consent_id").orEmpty(), q?.optBoolean("recheck") == true,
+            q?.optString("outcome")?.takeIf { it.isNotEmpty() && it != "null" }, q?.optInt("expires_in") ?: 0,
+            j.optBoolean("active"), j.optBoolean("enabled"), q != null)
+    }
+
+    /** Помощник просит повторить проверку — отправляем свежие измерения. */
+    suspend fun reprobe(reqId: String) {
+        api.call("probe", JSONObject().put("id", reqId).put("probe", dev.probe().json()))
+    }
+
+    fun cancel(reqId: String): Boolean {
+        val ok = api.call("cancel", JSONObject().put("id", reqId)).ok
+        store.remove(K_REQ, K_CRID, K_PHASE, K_CONSENT, K_NODE)
+        return ok
+    }
+
+    /** Согласие/отказ — только явное нажатие. Возвращает consent_id (согласие) или "" (отказ/устарело). */
+    fun consent(reqId: String, propId: String, accept: Boolean): String {
+        val r = api.call("consent", JSONObject().put("id", reqId).put("prop_id", propId).put("decision", if (accept) "accept" else "decline"))
+        if (!accept) { store.remove(K_REQ, K_CRID); return "" }
+        return if (r.ok) r.json?.optString("consent_id").orEmpty() else ""
+    }
+
+    private suspend fun verify(): Boolean {
+        val direct = dev.directEgress()
+        val tunnel = dev.tunnelEgress()
+        return ScSvoiNet.verifyTunnel(direct, tunnel)
+    }
+
+    private suspend fun report(reqId: String, consentId: String, outcome: String): String {
+        repeat(4) { i ->
+            val r = api.call("report", JSONObject().put("id", reqId).put("consent_id", consentId).put("outcome", outcome))
+            if (r.ok) { finish(); return r.json?.optString("outcome").orEmpty().ifEmpty { outcome } }
+            if (r.http in 400..499 && r.http != 429) { finish(); return outcome }
+            delay(pauseMs(2000L * (i + 1)))
+        }
+        store.put(K_PENDING, "$reqId|$consentId|$outcome")      // дошлём при следующем запуске; сервер сам закроет как «не удалось подтвердить»
+        return outcome
+    }
+
+    private fun finish() = store.remove(K_REQ, K_CRID, K_PHASE, K_CONSENT, K_NODE, K_PREV, K_PREV_AUTO, K_PENDING)
+
+    /**
+     * Одна попытка применения. begin → смена узла → проверка трафика через туннель → при неудаче возврат и отдельная проверка.
+     * Возвращает итог ("restored" | "kept_prev" | "unknown") или "stale" — сервер отказал начать (согласие устарело).
+     */
+    suspend fun apply(reqId: String, consentId: String): String {
+        val b = api.call("apply", JSONObject().put("id", reqId).put("consent_id", consentId))
+        if (!b.ok) { finish(); return "stale" }
+        val node = b.json?.optString("node").orEmpty()
+        val (prevGuid, prevAuto) = dev.selection()
+        store.put(K_PHASE, "applying"); store.put(K_CONSENT, consentId); store.put(K_NODE, node)
+        store.put(K_PREV, prevGuid.orEmpty()); store.put(K_PREV_AUTO, if (prevAuto) "1" else "0")
+        var newOk = false
+        if (dev.selectByName(node) && dev.restartVpn()) newOk = verify()
+        if (newOk) return report(reqId, consentId, ScSvoiNet.decide(true, false, false))
+        dev.restoreSelection(prevGuid, prevAuto)
+        val back = dev.restartVpn()
+        val prevOk = back && verify()
+        return report(reqId, consentId, ScSvoiNet.decide(false, back, prevOk))
+    }
+
+    /**
+     * После перезапуска приложения. Команда НЕ запускается повторно: только проверка текущего состояния и отчёт.
+     * Возвращает итог или null, если ничего не восстанавливалось.
+     */
+    suspend fun recover(): String? {
+        val pending = store.get(K_PENDING)
+        if (pending.isNotEmpty()) {
+            val p = pending.split("|")
+            if (p.size == 3) { store.remove(K_PENDING); return report(p[0], p[1], p[2]) }
+        }
+        if (store.get(K_PHASE) != "applying") return null
+        val reqId = store.get(K_REQ); val consent = store.get(K_CONSENT); val node = store.get(K_NODE)
+        val prev = store.get(K_PREV); val prevAuto = store.get(K_PREV_AUTO) == "1"
+        val st = state(reqId)
+        if (st != null && st.status != "applying") { finish(); return st.outcome }
+        val newOk = node.isNotEmpty() && dev.selectedName() == node && dev.running() && verify()
+        if (newOk) return report(reqId, consent, "restored")
+        dev.restoreSelection(prev.ifEmpty { null }, prevAuto)
+        val back = dev.restartVpn()
+        return report(reqId, consent, ScSvoiNet.decide(false, back, back && verify()))
+    }
+}

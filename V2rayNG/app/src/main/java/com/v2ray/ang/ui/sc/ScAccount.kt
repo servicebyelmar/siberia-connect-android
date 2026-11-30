@@ -330,7 +330,7 @@ class ScAccount(private val prefs: SharedPreferences, private val did: () -> Str
 
     /** ТВ: запросить код и QR. null — нет связи. */
     fun tvPairStart(deviceName: String): TvPair? {
-        val (c, r) = post("tv/pair/start", JSONObject().put("did", did()).put("device_name", deviceName))
+        val (c, r) = post("tv/pair/start", JSONObject().put("did", did()).put("device_name", deviceName).put("svoi_v", 1).put("app_ver", com.v2ray.ang.BuildConfig.VERSION_NAME))
         if (c != 200 || r == null || !r.optBoolean("ok")) return null
         val id = r.optString("pair_id")
         if (id.isEmpty()) return null

@@ -76,8 +76,8 @@ android {
             dimension = "form"
             applicationIdSuffix = ".tv"
             // Android TV выпускается отдельно: версия прежняя, дизайн мобильного приложения не затрагивается
-            versionCode = 792
-            versionName = "1.3.2"
+            versionCode = 810
+            versionName = "1.6.0"
         }
         // Тестовая сборка нового интерфейса («ледяной» UI встроен в APK, см. src/icetest/assets/ice):
         // ставится рядом с обычным приложением (…vpn.test), называется «Siberia Connect Тест», не обновляется из прод-канала.

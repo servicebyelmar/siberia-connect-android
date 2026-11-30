@@ -12,6 +12,8 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -26,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +49,8 @@ import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -53,6 +58,9 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Siberia Connect TV (1.2.6): «зашёл → нажал → вышел». Без WebView, без форм ввода.
@@ -83,6 +91,15 @@ class ScTvActivity : ComponentActivity() {
     private lateinit var btnUpdate: Button
     private lateinit var btnLogout: Button
     private lateinit var wolf: ImageView
+    private lateinit var btnHelp: Button
+    private lateinit var helpView: LinearLayout
+    private lateinit var hTitle: TextView
+    private lateinit var hBody: TextView
+    private lateinit var hA: Button
+    private lateinit var hB: Button
+    private val svoiStore by lazy { ScSvoiPrefsStore(getSharedPreferences("sc_svoi", MODE_PRIVATE)) }
+    private val svoiFlow by lazy { ScSvoiFlow(ScSvoiApi({ account.token }), TvSvoiDevice(), svoiStore) }
+    private var helpJob: Job? = null
     private var wolfAudio: MediaPlayer? = null
     private val restoreWolf = Runnable {
         (wolf.drawable as? AnimationDrawable)?.stop()
@@ -111,6 +128,16 @@ class ScTvActivity : ComponentActivity() {
         firstRunDefaults()
         route()
         checkUpdate()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // «Назад» на экране помощи только закрывает экран: это НЕ согласие и НЕ отмена запроса
+                if (::helpView.isInitialized && helpView.visibility == View.VISIBLE) closeHelp() else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+            }
+        })
+        if (account.token.isNotEmpty()) lifecycleScope.launch(Dispatchers.IO) {
+            val o = runCatching { svoiFlow.recover() }.getOrNull()
+            if (o != null) showResult(o)
+        }
     }
 
     override fun onResume() {
@@ -291,10 +318,20 @@ class ScTvActivity : ComponentActivity() {
         btnBoot = tvButton("", "#152B3D", "#334155").apply {
             setOnClickListener { MmkvManager.encodeStartOnBoot(!MmkvManager.decodeStartOnBoot()); refreshUi() }
         }
+        btnHelp = tvButton("Попросить помощи", "#715521", "#805E23").apply { visibility = View.GONE; setOnClickListener { openHelp() } }
         btnLogout = tvButton("Выйти из аккаунта", "#152B3D", "#7F1D1D", 24f).apply { setOnClickListener { signedOut("вы вышли") } }
         mainView.addView(tvStatus); mainView.addView(tvInfo, lp(6)); mainView.addView(tvMsg, lp(6))
-        mainView.addView(btnConnect, lp(22)); mainView.addView(btnLoc, lp(14)); mainView.addView(btnBoot, lp(10)); mainView.addView(btnLogout, lp(10))
+        mainView.addView(btnConnect, lp(22)); mainView.addView(btnHelp, lp(14)); mainView.addView(btnLoc, lp(14)); mainView.addView(btnBoot, lp(10)); mainView.addView(btnLogout, lp(10))
         page.addView(mainView, lp(24))
+        helpView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(32), dp(28), dp(32), dp(28)); background = bg("#101F2B"); visibility = View.GONE
+        }
+        hTitle = text("", 30f, bold = true)
+        hBody = text("", 24f, "#CBD5E1")
+        hA = tvButton("", "#005469", "#00677A", primary = true)
+        hB = tvButton("", "#152B3D", "#334155")
+        helpView.addView(hTitle); helpView.addView(hBody, lp(14)); helpView.addView(hA, lp(24)); helpView.addView(hB, lp(12))
+        page.addView(helpView, lp(24))
 
         root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             val horizontal = (right - left) / 20
@@ -348,6 +385,11 @@ class ScTvActivity : ComponentActivity() {
             (title?.let { if (irbis) "$it\nКазахстан · СНГ и сервисы" else "Сервер: $it" } ?: "")
         btnBoot.text = if (MmkvManager.decodeStartOnBoot()) "Автозапуск включён" else "Автозапуск выключен"
         btnConnect.isEnabled = !busy
+        val seat = account.last?.optJSONObject("svoi")
+        if (seat != null) appPrefs.edit().putString("svoi_org", seat.optString("org_name")).apply()
+        val org = appPrefs.getString("svoi_org", "").orEmpty()
+        btnHelp.visibility = if (org.isNotEmpty()) View.VISIBLE else View.GONE
+        btnHelp.text = if (svoiFlow.activeRequestId().isNotEmpty()) "Запрос помощи: открыть" else "Попросить помощи"
     }
 
     // ───────────── вход (QR + мастер-ключ) ─────────────
@@ -457,6 +499,163 @@ class ScTvActivity : ComponentActivity() {
         }
     }
 
+
+    // ───────────── «Свои»: попросить помощи ─────────────
+
+    private fun hhmm() = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    private fun orgName() = appPrefs.getString("svoi_org", "").orEmpty().ifEmpty { "Помощник" }
+
+    private fun helpScreen(title: String, body: String, a: String?, onA: (() -> Unit)?, b: String?, onB: (() -> Unit)?) = runOnUiThread {
+        mainView.visibility = View.GONE; pairView.visibility = View.GONE; helpView.visibility = View.VISIBLE
+        hTitle.text = title; hBody.text = body
+        hA.visibility = if (a == null) View.GONE else View.VISIBLE; hA.text = a.orEmpty(); hA.setOnClickListener { onA?.invoke() }
+        hB.visibility = if (b == null) View.GONE else View.VISIBLE; hB.text = b.orEmpty(); hB.setOnClickListener { onB?.invoke() }
+        (if (a != null) hA else hB).requestFocus()
+    }
+
+    private fun closeHelp() = runOnUiThread {
+        helpJob?.cancel(); helpJob = null
+        helpView.visibility = View.GONE
+        mainView.visibility = View.VISIBLE
+        refreshUi(); btnHelp.requestFocus()
+    }
+
+    private fun openHelp() {
+        if (svoiFlow.activeRequestId().isNotEmpty()) { startPolling(); return }
+        val dev = ScSecureStore.deviceName().ifBlank { "Android TV" }
+        helpScreen("Попросить помощи",
+            "Получатель: ${orgName()} (личное сообщение в Telegram).\n\nБудет отправлено: название устройства «$dev», время, состояние VPN, результат короткой проверки текущего узла и возможной замены. Ключи, адреса и история не передаются.",
+            "Отправить", { sendHelp() }, "Назад", { closeHelp() })
+    }
+
+    private fun sendHelp() {
+        helpScreen("Отправляем…", "Проверяем соединение и отправляем запрос.", null, null, "Назад", { closeHelp() })
+        helpJob?.cancel()
+        helpJob = lifecycleScope.launch(Dispatchers.IO) {
+            when (val r = svoiFlow.create()) {
+                is ScSvoiFlow.Create.NoNetwork -> helpScreen("Нет интернета",
+                    "Проверьте, что телевизор подключён к Wi-Fi или кабелю: откройте настройки сети телевизора, дождитесь подключения и повторите.",
+                    "Повторить", { sendHelp() }, "Назад", { closeHelp() })
+                is ScSvoiFlow.Create.ApiDown -> helpScreen("Не удалось отправить запрос",
+                    "Сервис сейчас недоступен с этого телевизора. Если VPN включён, отключите его на главном экране и повторите. Если не помогает, позвоните ${orgName()}.",
+                    "Повторить", { sendHelp() }, "Назад", { closeHelp() })
+                is ScSvoiFlow.Create.Refused -> helpScreen("Запрос не отправлен", r.message, "Назад", { closeHelp() }, null, null)
+                is ScSvoiFlow.Create.Sent -> startPolling()
+            }
+        }
+    }
+
+    /** Опрос только пока есть активный запрос (постоянного наблюдения нет). */
+    private fun startPolling() {
+        helpJob?.cancel()
+        val id = svoiFlow.activeRequestId()
+        var lastOk = hhmm()
+        helpJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (true) {
+                val st = runCatching { svoiFlow.state(id) }.getOrNull()
+                if (st == null) {
+                    helpScreen("Нет связи с сервисом", "Последнее известное состояние: запрос отправлен, ответ получен в $lastOk. Повторяем попытку.", null, null, "Назад", { closeHelp() })
+                } else {
+                    lastOk = hhmm()
+                    if (handleState(id, st)) return@launch
+                }
+                delay(3000)
+            }
+        }
+    }
+
+    /** true — опрос закончен. */
+    private suspend fun handleState(id: String, st: ScSvoiFlow.St): Boolean {
+        if (st.http == 401) { signedOut("доступ отозван"); return true }
+        when {
+            !st.present -> {
+                svoiStore.remove("req", "crid")
+                helpScreen("Запрос закрыт", "Этого запроса уже нет. Можно отправить новый.", "Назад", { closeHelp() }, null, null)
+                return true
+            }
+            st.status == "open" -> {
+                if (st.recheck) runCatching { svoiFlow.reprobe(id) }
+                helpScreen("Запрос отправлен", "${orgName()} получил сообщение и выберет, на какой узел переключиться. Можно нажать «Назад»: запрос не пропадёт.",
+                    null, null, "Отменить запрос", { lifecycleScope.launch(Dispatchers.IO) { svoiFlow.cancel(id); closeHelp() } })
+            }
+            st.status == "proposed" -> {
+                if (st.recheck) runCatching { svoiFlow.reprobe(id) }
+                helpScreen("${st.helper.ifEmpty { orgName() }} предлагает переключить VPN на «${st.node}»",
+                    "Переключение займёт меньше минуты. Если что-то пойдёт не так, телевизор вернёт прежний узел. Без вашего нажатия ничего не изменится.",
+                    "Переключить", { answer(id, st, true) }, "Отклонить", { answer(id, st, false) })
+            }
+            st.status == "accepted" || st.status == "applying" ->
+                helpScreen("Переключаем…", "Проверяем, что трафик идёт через новый узел.", null, null, null, null)
+            st.status == "done" -> { svoiStore.remove("req", "crid"); showResult(st.outcome ?: "unknown"); return true }
+            else -> {
+                svoiStore.remove("req", "crid")
+                val t = when (st.status) {
+                    "declined" -> "Вы отклонили предложение. Ничего не менялось."
+                    "expired" -> "Время запроса истекло. Ничего не менялось."
+                    "revoked" -> "Доступ отозван, запрос закрыт."
+                    else -> "Запрос отменён."
+                }
+                helpScreen("Запрос закрыт", t, "Назад", { closeHelp() }, null, null)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun answer(id: String, st: ScSvoiFlow.St, accept: Boolean) {
+        helpJob?.cancel()
+        helpScreen(if (accept) "Переключаем…" else "Отправляем ответ…", "Подождите.", null, null, null, null)
+        helpJob = lifecycleScope.launch(Dispatchers.IO) {
+            val cid = svoiFlow.consent(id, st.propId, accept)
+            if (!accept) { helpScreen("Запрос закрыт", "Вы отклонили предложение. Ничего не менялось.", "Назад", { closeHelp() }, null, null); return@launch }
+            if (cid.isEmpty()) { helpScreen("Предложение устарело", "Ничего не менялось. Если связи всё ещё нет, отправьте запрос заново.", "Назад", { closeHelp() }, null, null); return@launch }
+            val o = svoiFlow.apply(id, cid)
+            if (o == "stale") helpScreen("Предложение устарело", "Ничего не менялось. Если связи всё ещё нет, отправьте запрос заново.", "Назад", { closeHelp() }, null, null)
+            else showResult(o)
+        }
+    }
+
+    private fun showResult(outcome: String) {
+        helpScreen(ScSvoiNet.outcomeText(outcome), "Результат получили и телевизор, и ${orgName()}. Проверено в ${hhmm()}.", "Готово", { closeHelp() }, null, null)
+    }
+
+    private inner class TvSvoiDevice : ScSvoiDevice {
+        override fun wifiUp(): Boolean {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+            return cm.allNetworks.any { n ->
+                val c = cm.getNetworkCapabilities(n)
+                c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }
+        }
+        override fun running() = this@ScTvActivity.running
+        override suspend fun probe() = ScSvoiProbe.probe(this@ScTvActivity)
+        override fun selection(): Pair<String?, Boolean> = MmkvManager.getSelectServer() to appPrefs.getBoolean("auto", true)
+        override fun selectedName(): String? = MmkvManager.getSelectServer()?.let { MmkvManager.decodeServerConfig(it)?.remarks?.trim() }
+        override fun selectByName(name: String): Boolean {
+            val sub = ScVpn.ourSub() ?: return false
+            val g = MmkvManager.decodeServerList(sub.guid).firstOrNull { MmkvManager.decodeServerConfig(it)?.remarks?.trim() == name } ?: return false
+            MmkvManager.setSelectServer(g)
+            appPrefs.edit().putBoolean("auto", false).apply()
+            return true
+        }
+        override fun restoreSelection(guid: String?, auto: Boolean) {
+            if (!guid.isNullOrEmpty()) MmkvManager.setSelectServer(guid)
+            appPrefs.edit().putBoolean("auto", auto).apply()
+        }
+        override suspend fun restartVpn(): Boolean {
+            if (this@ScTvActivity.running) runOnUiThread { LauncherManager.restartService(this@ScTvActivity) }
+            else {
+                if (VpnService.prepare(this@ScTvActivity) != null) return false     // нужно системное разрешение — из фона его не выдать
+                runOnUiThread { startCore() }
+            }
+            delay(2500)
+            repeat(34) { if (this@ScTvActivity.running) return true; delay(500) }
+            return false
+        }
+        override suspend fun directEgress(): String? = withContext(Dispatchers.IO) { ScSvoiProbe.directEgress() }
+        override suspend fun tunnelEgress(): String? = withContext(Dispatchers.IO) { ScSvoiProbe.tunnelEgress(ScSvoiProbe.directEgress()) }
+    }
+
     // ───────────── выход / отзыв ключа ─────────────
 
     /** Тихая проверка при возврате на экран: ключ могли отозвать или привязать телевизор к другому аккаунту. */
@@ -467,6 +666,8 @@ class ScTvActivity : ComponentActivity() {
     }
 
     private fun signedOut(reason: String) {
+        appPrefs.edit().remove("svoi_org").apply()
+        svoiStore.remove("req", "crid", "phase", "consent", "node", "prev_guid", "prev_auto", "pending_report")
         account.signOut()
         ScVpn.dropSub(this)
         runOnUiThread {
