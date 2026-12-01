@@ -3,5 +3,6 @@
 <full-backup-content>
     <exclude domain="file" path="mmkv" />                         <!-- серверы/ключи подключения, настройки, секрет команд -->
     <exclude domain="file" path="sc_cmd_auth.lock" />
+    <exclude domain="root" path="app_webview" />                     <!-- localStorage WebView: токен сессии sc_tok, ссылка подписки sc_sub, идентификаторы -->
     <exclude domain="sharedpref" path="sc_secure.xml" />          <!-- зашифрованные токен/ключ (на другом устройстве всё равно не расшифруются) -->
 </full-backup-content>
