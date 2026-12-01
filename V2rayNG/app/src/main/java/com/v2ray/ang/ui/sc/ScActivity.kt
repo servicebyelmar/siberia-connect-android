@@ -202,6 +202,17 @@ class ScActivity : ComponentActivity() {
     private var currentHome = PRIMARY_HOME
     private val allowedAuthorities get() = setOf(PRIMARY_HOST, FALLBACK_HOST).filter { it.isNotBlank() }
 
+    /**
+     * SECURITY: мост SCNative вставляется во ВСЕ страницы и фреймы WebView, поэтому каждый его метод проверяет, что СЕЙЧАС открыта
+     * доверенная страница (https и точный адрес нашего сервера, см. ScWebPolicy). Значение ставится при начале каждой навигации по фактическому
+     * адресу, а не по адресу, который мы просили загрузить (редиректы, подмена URL).
+     */
+    @Volatile private var pageTrusted = false
+    private fun bridgeOk(): Boolean {
+        if (!pageTrusted) android.util.Log.w("ScWeb", "мост: вызов с недоверенной страницы отклонён")
+        return pageTrusted
+    }
+
     /** unified_v1: резервный адрес кабинета с теми же параметрами (вход по ссылке не теряется). */
     private fun fallbackOf(url: String): String =
         if (url.startsWith("https://$PRIMARY_HOST/")) url.replaceFirst("https://$PRIMARY_HOST/", "https://$FALLBACK_HOST/") else FALLBACK_HOME
@@ -384,6 +395,9 @@ class ScActivity : ComponentActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false                         // SECURITY: страница не читает файлы приложения
+            allowContentAccess = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = "$userAgentString SiberiaConnectApp/${BuildConfig.VERSION_NAME}"
         }
         web.addJavascriptInterface(Bridge(), "SCNative")
@@ -391,14 +405,44 @@ class ScActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
-                if ((uri.scheme == "https" || uri.scheme == "http") && uri.authority in allowedAuthorities) return false
+                if (ScWebPolicy.isTrustedNavigation(uri.toString(), allowedAuthorities)) return false
+                if (ScWebPolicy.isOwnAssetUrl(uri.toString())) return false
                 openExternal(uri.toString())
                 return true
             }
 
-             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                 (if (iceMode) iceAssets.intercept(request) else null)
+             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                 // SECURITY: документ во фрейме с чужого адреса не загружаем (мост виден всем фреймам страницы)
+                 val h = request.requestHeaders
+                 val accept = h.entries.firstOrNull { it.key.equals("Accept", true) }?.value
+                 val dest = h.entries.firstOrNull { it.key.equals("Sec-Fetch-Dest", true) }?.value
+                 if (ScWebPolicy.shouldBlockFrameRequest(request.url.toString(), request.isForMainFrame, accept, dest, allowedAuthorities))
+                     return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+                 return (if (iceMode) iceAssets.intercept(request) else null)
                      ?: wolfAssets.intercept(request) ?: super.shouldInterceptRequest(view, request)
+             }
+
+             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                 pageTrusted = ScWebPolicy.isTrustedPage(url, allowedAuthorities)
+                 super.onPageStarted(view, url, favicon)
+             }
+
+             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                 pageTrusted = ScWebPolicy.isTrustedPage(url, allowedAuthorities)
+                 super.doUpdateVisitedHistory(view, url, isReload)
+             }
+
+             // SECURITY: ошибка TLS — всегда отказ (явно, а не «по умолчанию»); пускать вопреки сертификату нельзя
+             override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError?) {
+                 pageTrusted = false
+                 handler.cancel()
+             }
+
+             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                 pageTrusted = false
+                 runOnUiThread { runCatching { loadHome(PRIMARY_HOME) } }
+                 return true
+             }
 
              override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
@@ -542,6 +586,10 @@ class ScActivity : ComponentActivity() {
     }
 
     private fun openExternal(url: String) {
+        if (!ScWebPolicy.isExternalAllowed(url)) {        // SECURITY: страница не может открыть file:, content:, intent: и т. п.
+            android.util.Log.w("ScWeb", "openExternal: схема не разрешена")
+            return
+        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
@@ -1068,7 +1116,7 @@ class ScActivity : ComponentActivity() {
      * лишь тот, у кого есть root/adb. Через 25 с после запуска запускает тот же путь, что и кнопка «Подключиться». Сам маркер снимается.
      */
     private fun e2eAutoConnect() {
-        if (!BuildConfig.NETRULES || !prefs.getBoolean("e2e_autoconnect", false)) return
+        if (!BuildConfig.E2E_HOOKS || !BuildConfig.NETRULES || !prefs.getBoolean("e2e_autoconnect", false)) return      // SECURITY: крючок есть только в сборке для эмулятора
         prefs.edit().remove("e2e_autoconnect").apply()
         lifecycleScope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(25_000L)
@@ -1226,28 +1274,32 @@ class ScActivity : ComponentActivity() {
     inner class Bridge {
         /** Кабинет может открыть экран ввода кода активации / блокировки с таймером. */
         @JavascriptInterface
-        fun openActivation() = this@ScActivity.openActivation()
+        fun openActivation() { if (!bridgeOk()) return; this@ScActivity.openActivation() }
 
 
         /** Адрес, по которому страница берёт файлы анимации логотипа (их отдаёт приложение, см. ScWolfAssets). */
         @JavascriptInterface
-        fun assetBase(): String = ScWolfAssets.BASE
+        fun assetBase(): String { if (!bridgeOk()) return ""; return ScWolfAssets.BASE }
 
         @JavascriptInterface
-        fun wolfMediaVersion(): Int = 1
+        fun wolfMediaVersion(): Int { if (!bridgeOk()) return 0; return 1 }
 
         /** Тактильный отклик в момент начала подключения. */
         @JavascriptInterface
         fun haptic() {
+            if (!bridgeOk()) return
             runOnUiThread { if (::web.isInitialized) web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
         }
 
         @JavascriptInterface
-        fun apiFallback(): String =
-            if (FALLBACK_HOST.isBlank() || FALLBACK_HOST == PRIMARY_HOST) "" else "https://$FALLBACK_HOST/app/"
+        fun apiFallback(): String {
+            if (!bridgeOk()) return ""
+            return if (FALLBACK_HOST.isBlank() || FALLBACK_HOST == PRIMARY_HOST) "" else "https://$FALLBACK_HOST/app/"
+        }
 
         @JavascriptInterface
         fun pasteText(): String {
+            if (!bridgeOk()) return ""
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             return runCatching {
                 cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@ScActivity)?.toString().orEmpty()
@@ -1256,27 +1308,29 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun copyText(text: String) {
+            if (!bridgeOk()) return
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("Siberia Connect", text))
         }
 
         @JavascriptInterface
-        fun version(): String = BuildConfig.VERSION_NAME
+        fun version(): String { if (!bridgeOk()) return ""; return BuildConfig.VERSION_NAME }
 
         @JavascriptInterface
-        fun deviceId(): String = devId()
+        fun deviceId(): String { if (!bridgeOk()) return ""; return devId() }
 
         @JavascriptInterface
-        fun isRunning(): Boolean = running
+        fun isRunning(): Boolean { if (!bridgeOk()) return false; return running }
 
         @JavascriptInterface
-        fun hasSub(): Boolean = ourSub()?.let { MmkvManager.decodeServerList(it.guid).isNotEmpty() } ?: false
+        fun hasSub(): Boolean { if (!bridgeOk()) return false; return ourSub()?.let { MmkvManager.decodeServerList(it.guid).isNotEmpty() } ?: false }
 
         @JavascriptInterface
-        fun subUrl(): String = ourSub()?.subscription?.url.orEmpty()
+        fun subUrl(): String { if (!bridgeOk()) return ""; return ourSub()?.subscription?.url.orEmpty() }
 
         @JavascriptInterface
         fun setSub(url: String) {
+            if (!bridgeOk()) return
             lifecycleScope.launch(Dispatchers.IO) {
                 val r = try {
                     applySubAny(url)
@@ -1289,12 +1343,14 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun connect() {
+            if (!bridgeOk()) return
             connectGen++     // 1.5.0: новая попытка — проверки предыдущей устарели
             connectFlow()   // 1.1.0: статус → ключ → «Авто» → запуск
         }
 
         @JavascriptInterface
         fun disconnect() {
+            if (!bridgeOk()) return
             connectGen++     // 1.5.0: «Отключить» отменяет и восстановление связи
             if (preparing) cancelFlow = true
             runOnUiThread { LauncherManager.stopService(this@ScActivity) }
@@ -1302,24 +1358,31 @@ class ScActivity : ComponentActivity() {
 
         /** Новый интерфейс: фактическое состояние VPN — "on" | "connecting" | "off" (для возврата из фона). */
         @JavascriptInterface
-        fun vpnState(): String = when {
-            running -> "on"
-            preparing || connecting -> "connecting"
-            else -> "off"
+        fun vpnState(): String {
+            if (!bridgeOk()) return ""
+            return when {
+                running -> "on"
+                preparing || connecting -> "connecting"
+                else -> "off"
+            }
         }
 
         /** Тестовая сборка нового интерфейса? */
         @JavascriptInterface
-        fun isIce(): Boolean = iceMode
+        fun isIce(): Boolean { if (!bridgeOk()) return false; return iceMode }
 
         /** Версия, пакет и коммит сборки — для замечаний тестера. */
         @JavascriptInterface
-        fun buildInfo(): String = JSONObject().put("version", BuildConfig.VERSION_NAME).put("code", BuildConfig.VERSION_CODE)
-            .put("sha", BuildConfig.GIT_SHA).put("pkg", BuildConfig.APPLICATION_ID).put("ice", iceTest).toString()
+        fun buildInfo(): String {
+            if (!bridgeOk()) return ""
+            return JSONObject().put("version", BuildConfig.VERSION_NAME).put("code", BuildConfig.VERSION_CODE)
+                .put("sha", BuildConfig.GIT_SHA).put("pkg", BuildConfig.APPLICATION_ID).put("ice", iceTest).toString()
+        }
 
         /** Открыть раздел старого кабинета (тарифы, бонусы, ключ, статистика, поддержка) — оттуда «Назад» возвращает в приложение. */
         @JavascriptInterface
         fun openCabinet(section: String) {
+            if (!bridgeOk()) return
             pendingSection = section
             runOnUiThread { if (::web.isInitialized) loadHome(PRIMARY_HOME) }
         }
@@ -1327,11 +1390,13 @@ class ScActivity : ComponentActivity() {
         /** Из старого кабинета обратно в новый интерфейс. */
         @JavascriptInterface
         fun goIce() {
+            if (!bridgeOk()) return
             runOnUiThread { if (::web.isInitialized) loadHome(ScIceAssets.HOME) }
         }
 
         @JavascriptInterface
         fun servers(): String {
+            if (!bridgeOk()) return ""
             val sub = ourSub() ?: return "[]"
             val sel = MmkvManager.getSelectServer()
             val list = MmkvManager.decodeServerList(sub.guid)
@@ -1355,6 +1420,7 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun select(guid: String) {
+            if (!bridgeOk()) return
             if (guid == "auto") {
                 prefs.edit().putBoolean("auto", true).apply()
                 if (running) lifecycleScope.launch(Dispatchers.IO) {
@@ -1373,11 +1439,12 @@ class ScActivity : ComponentActivity() {
 
         /** 1.1.0 */
         @JavascriptInterface
-        fun autoMode(): Boolean = this@ScActivity.autoMode()
+        fun autoMode(): Boolean { if (!bridgeOk()) return false; return this@ScActivity.autoMode() }
 
         /** smart_v1: замерить задержку до всех серверов сейчас (без подключения) → событие {type:"pings"} */
         @JavascriptInterface
         fun pingAll() {
+            if (!bridgeOk()) return
             if (pinging) return
             pinging = true
             lifecycleScope.launch(Dispatchers.IO) {
@@ -1393,17 +1460,18 @@ class ScActivity : ComponentActivity() {
 
         /** smart_v1: российские сайты и адреса напрямую, мимо VPN (по умолчанию включено) */
         @JavascriptInterface
-        fun ruDirect(): Boolean = splitMode() == ScSplitPolicy.SMART
+        fun ruDirect(): Boolean { if (!bridgeOk()) return false; return splitMode() == ScSplitPolicy.SMART }
 
         @JavascriptInterface
-        fun setRuDirect(on: Boolean) = setSplitMode(if (on) ScSplitPolicy.SMART else ScSplitPolicy.ALL)
+        fun setRuDirect(on: Boolean) { if (!bridgeOk()) return; setSplitMode(if (on) ScSplitPolicy.SMART else ScSplitPolicy.ALL) }
 
         /** «smart» — умное разделение трафика, «all» — весь трафик через VPN. */
         @JavascriptInterface
-        fun splitMode(): String = this@ScActivity.splitMode()
+        fun splitMode(): String { if (!bridgeOk()) return ""; return this@ScActivity.splitMode() }
 
         @JavascriptInterface
         fun setSplitMode(mode: String) {
+            if (!bridgeOk()) return
             val m = if (mode == ScSplitPolicy.ALL) ScSplitPolicy.ALL else ScSplitPolicy.SMART
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { applySplit(m) }
@@ -1414,6 +1482,7 @@ class ScActivity : ComponentActivity() {
         /** Режим, доступность правил (списки на месте) и исключения приложений — для экрана настроек. */
         @JavascriptInterface
         fun splitInfo(): String {
+            if (!bridgeOk()) return ""
             val mode = this@ScActivity.splitMode()
             val appsOn = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false) == true &&
                 MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, false) == true
@@ -1424,14 +1493,16 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun setAutoMode(on: Boolean) {
+            if (!bridgeOk()) return
             if (on) select("auto") else prefs.edit().putBoolean("auto", false).apply()
         }
 
         @JavascriptInterface
-        fun account(): String = this@ScActivity.account.last?.optString("state").orEmpty()
+        fun account(): String { if (!bridgeOk()) return ""; return this@ScActivity.account.last?.optString("state").orEmpty() }
 
         @JavascriptInterface
         fun linkTelegram() {
+            if (!bridgeOk()) return
             lifecycleScope.launch(Dispatchers.IO) {
                 val (code, info) = this@ScActivity.account.linkCode()
                 if (code == null) {
@@ -1445,19 +1516,21 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun openExternal(url: String) {
+            if (!bridgeOk()) return
             runOnUiThread { this@ScActivity.openExternal(url) }
         }
 
         /** 1.2.6: выйти из аккаунта полностью (кнопка в кабинете). */
         @JavascriptInterface
-        fun logout() = this@ScActivity.fullLogout("вы вышли")
+        fun logout() { if (!bridgeOk()) return; this@ScActivity.fullLogout("вы вышли") }
 
         @JavascriptInterface
-        fun loggedIn(): Boolean = this@ScActivity.account.token.isNotEmpty()
+        fun loggedIn(): Boolean { if (!bridgeOk()) return false; return this@ScActivity.account.token.isNotEmpty() }
 
         /** 1.2.6: «Подключить телевизор» — код с экрана ТВ (8 цифр, можно с дефисом). Ответ — событие toast. */
         @JavascriptInterface
         fun tvApprove(code: String) {
+            if (!bridgeOk()) return
             lifecycleScope.launch(Dispatchers.IO) {
                 val err = this@ScActivity.account.tvApprove(code)
                 emit(JSONObject().put("type", "toast").put("text", err ?: "✅ Телевизор подключён — через пару секунд он войдёт сам"))
@@ -1466,11 +1539,12 @@ class ScActivity : ComponentActivity() {
 
         /** 1.2.6: окно «Ключ, код или номер» (то же, что при блокировке/активации). */
         @JavascriptInterface
-        fun redeemDialog() = this@ScActivity.openActivation()
+        fun redeemDialog() { if (!bridgeOk()) return; this@ScActivity.openActivation() }
 
         /** apk_v4: трафик приложения (весь VPN идёт через него) и время подключения */
         @JavascriptInterface
         fun stats(): String {
+            if (!bridgeOk()) return ""
             val uid = android.os.Process.myUid()
             val rx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
             val tx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
@@ -1481,6 +1555,7 @@ class ScActivity : ComponentActivity() {
         /** apk_v5: приложения без VPN */
         @JavascriptInterface
         fun directInfo(): String {
+            if (!bridgeOk()) return ""
             val on = MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false) == true &&
                 MmkvManager.decodeSettingsBool(AppConfig.PREF_BYPASS_APPS, false) == true
             val n = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.size ?: 0
@@ -1489,6 +1564,7 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun loadApps() {
+            if (!bridgeOk()) return
             lifecycleScope.launch(Dispatchers.IO) {
                 val r = try { appsJson() } catch (e: Exception) {
                     JSONObject().put("type", "apps").put("error", e.message ?: "Ошибка")
@@ -1499,6 +1575,7 @@ class ScActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun setDirect(on: Boolean, pkgsJson: String) {
+            if (!bridgeOk()) return
             val arr = runCatching { JSONArray(pkgsJson) }.getOrDefault(JSONArray())
             val set = mutableSetOf<String>()
             for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { set.add(it) }
@@ -1511,15 +1588,17 @@ class ScActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun autoStart(): Boolean = MmkvManager.decodeStartOnBoot()
+        fun autoStart(): Boolean { if (!bridgeOk()) return false; return MmkvManager.decodeStartOnBoot() }
 
         @JavascriptInterface
         fun setAutoStart(on: Boolean) {
+            if (!bridgeOk()) return
             MmkvManager.encodeStartOnBoot(on)
         }
 
         @JavascriptInterface
         fun vpnSettings() {
+            if (!bridgeOk()) return
             runOnUiThread {
                 runCatching { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
                     .onFailure { emit(JSONObject().put("type", "toast").put("text", "Открой Настройки → VPN вручную")) }
@@ -1527,10 +1606,11 @@ class ScActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun installUpdate() { if (!iceTest) runOnUiThread { updVm.manual() } }
+        fun installUpdate() { if (!bridgeOk()) return; if (!iceTest) runOnUiThread { updVm.manual() } }
 
         @JavascriptInterface
         fun advanced() {
+            if (!bridgeOk()) return
             // Siberia Connect: вместо экрана v2rayNG (там импорт чужих серверов) — только настройки
             runOnUiThread {
                 startActivity(Intent(this@ScActivity, com.v2ray.ang.ui.settings.SettingsActivity::class.java))

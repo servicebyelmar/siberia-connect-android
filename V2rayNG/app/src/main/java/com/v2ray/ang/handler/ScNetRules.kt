@@ -32,13 +32,15 @@ object ScNetRules {
     private const val K_ETAG = "rules_etag"
     private const val K_PROBE_AT = "probe_at"
 
-    private val local: Boolean get() = testLocal ?: BuildConfig.NETRULES
+    // SECURITY: подмена допустима только в отладочной/эмуляторной сборке; в релизе всегда значение флага сборки
+    private val hooksOn: Boolean get() = BuildConfig.DEBUG || BuildConfig.E2E_HOOKS
+    private val local: Boolean get() = (if (hooksOn) testLocal else null) ?: BuildConfig.NETRULES
 
     // только для тестов: подмена флага сборки и адресов сервера
     @Volatile internal var testLocal: Boolean? = null
     @Volatile internal var testBases: List<String>? = null
 
-    private fun bases(): List<String> = testBases ?: listOf(ScActivity.PRIMARY_HOST, ScActivity.FALLBACK_HOST).map { "https://$it/app/api/v1/" }
+    private fun bases(): List<String> = (if (hooksOn) testBases else null) ?: listOf(ScActivity.PRIMARY_HOST, ScActivity.FALLBACK_HOST).map { "https://$it/app/api/v1/" }
 
     internal fun resetForTest() { memJson = null; memRules = null; memFlags = null; advice = null; builtinSizes = 0 to 0 }
 

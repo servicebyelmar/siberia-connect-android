@@ -21,6 +21,9 @@ android {
         // Перед общим релизом значение по умолчанию меняется только по решению владельца. Сборка с -PscNetRules=false
         // выключает всё: приложение ведёт себя как 1.5.2 (ни одного нового запроса).
         buildConfigField("boolean", "NETRULES", ((project.findProperty("scNetRules") as String?)?.takeIf { it.isNotBlank() } ?: "true").toBoolean().toString())
+        // SECURITY: тестовые крючки для автоматической проверки в эмуляторе (маркер e2e_autoconnect, подмена адресов netrules).
+        // По умолчанию ВЫКЛЮЧЕНЫ и вырезаются из релизной сборки; включаются только явным -PscE2eHooks=true (сборка для эмулятора, не для публикации).
+        buildConfigField("boolean", "E2E_HOOKS", ((project.findProperty("scE2eHooks") as String?)?.takeIf { it.isNotBlank() } ?: "false").toBoolean().toString())
         buildConfigField("boolean", "ICE_UI", "false")
         buildConfigField("boolean", "ICE_TEST", "false")
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
