@@ -360,6 +360,29 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -dns-server 8.8.8.8,1.1.1.1
           script: python3 e2e/netrules_smoke.py
 
+      - name: E2E summary (annotations)
+        if: always()
+        run: |
+          # результат каждой проверки — в аннотации запуска (читается без прав на журналы)
+          python3 - <<'PY'
+          import os
+          p = "e2e_out/results.txt"
+          if not os.path.exists(p):
+              print("::error title=e2e::results.txt не создан — сценарий не дошёл до первой проверки")
+          else:
+              ok, bad = [], []
+              for l in open(p, encoding="utf-8"):
+                  st, sid, title, det = (l.rstrip("\n").split("\t") + ["", "", "", ""])[:4]
+                  (ok if st == "OK" else bad).append((sid, title, det))
+              esc = lambda x: x.replace("%", "%25").replace("\r", " ").replace("\n", " ")
+              for sid, title, det in bad[:10]:
+                  print("::error title=E2E %s FAIL::%s | %s" % (sid, esc(title), esc(det)[:600]))
+              print("::notice title=E2E итог::пройдено %d, не пройдено %d. OK: %s" % (len(ok), len(bad), ", ".join(x[0] for x in ok)))
+              for sid, title, det in ok[:9]:
+                  if det:
+                      print("::notice title=E2E %s::%s | %s" % (sid, esc(title), esc(det)[:400]))
+          PY
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7

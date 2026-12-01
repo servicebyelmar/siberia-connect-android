@@ -36,6 +36,8 @@ def log(m):
 
 def rec(sid, title, ok, detail=""):
     RES.append((sid, bool(ok)))
+    with open(os.path.join(OUT, "results.txt"), "a", encoding="utf-8") as f:
+        f.write("%s\t%s\t%s\t%s\n" % ("OK" if ok else "FAIL", sid, title, scrub(detail)[:300].replace("\n", " ")))
     log("[%s] %s — %s %s" % ("OK" if ok else "FAIL", sid, title, ("| " + detail) if detail else ""))
 
 
@@ -251,4 +253,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:      # любое исключение — это тоже результат: фиксируем и выходим с ошибкой
+        import traceback
+        rec("EXC", "сценарий прерван исключением", False, traceback.format_exc()[-280:])
+        sys.exit(1)
