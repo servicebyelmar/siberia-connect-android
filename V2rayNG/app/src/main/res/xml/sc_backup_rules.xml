@@ -1,8 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 6–11 (fullBackupContent): секреты и данные VPN-ядра в резервную копию НЕ попадают -->
+<!-- Исключено: токен сессии и ключ (sc_secure.xml, localStorage WebView в app_webview), ссылки подписки и конфиги серверов
+     (MMKV: SUB, SERVER_RAW, PROFILE_FULL_CONFIG, SERVER_AFF, MAIN), секрет команд и метки остановки (sc_cmd_auth, sc_stop_marks).
+     ОСТАЮТСЯ намеренно: sc_app.xml, sc_netrules.xml, sc_dns.xml, MMKV SETTING и ASSET (настройки приложения и маршрутизации).
+     Известный остаток: SETTING может содержать пользовательские pref_socks_username/password локального прокси (по умолчанию пусто). -->
 <full-backup-content>
-    <exclude domain="file" path="mmkv" />                         <!-- серверы/ключи подключения, настройки, секрет команд -->
+    <exclude domain="file" path="mmkv/MAIN" />
+    <exclude domain="file" path="mmkv/MAIN.crc" />
+    <exclude domain="file" path="mmkv/SERVER_RAW" />
+    <exclude domain="file" path="mmkv/SERVER_RAW.crc" />
+    <exclude domain="file" path="mmkv/PROFILE_FULL_CONFIG" />
+    <exclude domain="file" path="mmkv/PROFILE_FULL_CONFIG.crc" />
+    <exclude domain="file" path="mmkv/SERVER_AFF" />
+    <exclude domain="file" path="mmkv/SERVER_AFF.crc" />
+    <exclude domain="file" path="mmkv/SUB" />
+    <exclude domain="file" path="mmkv/SUB.crc" />
+    <exclude domain="file" path="mmkv/sc_cmd_auth" />
+    <exclude domain="file" path="mmkv/sc_cmd_auth.crc" />
+    <exclude domain="file" path="mmkv/sc_stop_marks" />
+    <exclude domain="file" path="mmkv/sc_stop_marks.crc" />
     <exclude domain="file" path="sc_cmd_auth.lock" />
-    <exclude domain="root" path="app_webview" />                     <!-- localStorage WebView: токен сессии sc_tok, ссылка подписки sc_sub, идентификаторы -->
-    <exclude domain="sharedpref" path="sc_secure.xml" />          <!-- зашифрованные токен/ключ (на другом устройстве всё равно не расшифруются) -->
+    <exclude domain="sharedpref" path="sc_secure.xml" />
+    <exclude domain="root" path="app_webview" />
 </full-backup-content>

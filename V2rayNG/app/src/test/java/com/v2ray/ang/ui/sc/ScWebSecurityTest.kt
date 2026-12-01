@@ -133,7 +133,7 @@ class ScWebSecurityTest {
     @Test fun backup_secretsAreExcluded() {
         val m = main("AndroidManifest.xml")
         assertTrue(m.contains("android:dataExtractionRules=\"@xml/sc_data_extraction_rules\"") && m.contains("android:fullBackupContent=\"@xml/sc_backup_rules\""))
-        for (f in listOf("res/xml/sc_backup_rules.xml", "res/xml/sc_data_extraction_rules.xml")) { val t = main(f); assertTrue(t.contains("path=\"mmkv\"") && t.contains("sc_secure.xml") && t.contains("sc_cmd_auth.lock") && t.contains("path=\"app_webview\""), f) }
+        for (f in listOf("res/xml/sc_backup_rules.xml", "res/xml/sc_data_extraction_rules.xml")) { val t = main(f); assertTrue(t.contains("sc_secure.xml") && t.contains("sc_cmd_auth.lock") && t.contains("path=\"app_webview\"") && t.contains("mmkv/SUB") && t.contains("mmkv/SERVER_RAW"), f) }   // полные проверки — ScBackupRulesTest
     }
 
     // ── мутация w4: отдельная проверка userinfo в ScWebPolicy.parse эквивалентна поведению без неё ──
