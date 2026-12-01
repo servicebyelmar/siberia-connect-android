@@ -9,7 +9,12 @@
         </trust-anchors>
     </base-config>
     <!-- sec_v4: наши серверы — только сертификаты от корней Let's Encrypt (ISRG Root X1/X2) -->
-    <domain-config>
+    <!-- SECURITY: к нашим серверам только по TLS (cleartext запрещён); общий base-config для остального (подписки по http, ядро) не меняем -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">sibir-cloud-api.ru</domain>
+        <domain includeSubdomains="false">sibir-cloud-api.site</domain>
+    </domain-config>
+    <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="false">snezhnet.duckdns.org</domain>
         <domain includeSubdomains="false">sibirapp.duckdns.org</domain>
         <pin-set expiration="2030-01-01">
