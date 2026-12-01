@@ -995,7 +995,11 @@ class ScActivity : ComponentActivity() {
             val needVpn = ScNetRules.needVpn(this, NEED_VPN)      // netrules_v1: серверный список (если включено и принят), иначе зашитый
             launcherPkgs().filter { it !in needVpn && it !in viaVpn && it !in set }.forEach { set.add(it) }
             // netrules_v1: сервер мог перевести приложение в «нужен VPN»; свой выбор пользователя не трогаем
-            if (ScNetRules.rulesOn(this) && !appsCustomized()) set.removeAll(needVpn)
+            if (ScNetRules.rulesOn(this) && !appsCustomized()) {
+                val dropped = set.count { it in needVpn }
+                set.removeAll(needVpn)
+                if (dropped > 0) android.util.Log.i("ScNetRules", "apps: $dropped moved to VPN by server rules")
+            }
             if (set != before || firstRun) MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, set)
         }
     }
@@ -1047,7 +1051,10 @@ class ScActivity : ComponentActivity() {
             val have = prefs.getString("nr_dom_mark", "").orEmpty()
             if (want == have) return
             if (splitMode() != ScSplitPolicy.SMART || prefs.getString("rules_kind", null) != "smart" || !prefs.getBoolean("defaults_v6", false)) return
-            if (SettingsManager.resetRoutingRulesets(rulesJson("smart"))) prefs.edit().putString("nr_dom_mark", want).apply()
+            if (SettingsManager.resetRoutingRulesets(rulesJson("smart"))) {
+                prefs.edit().putString("nr_dom_mark", want).apply()
+                android.util.Log.i("ScNetRules", "domains applied to routing: " + ScNetRules.domains(this).size)
+            }
         }
     }
 

@@ -108,6 +108,23 @@ def crashes(txt):
     return [l for l in txt.splitlines() if ("FATAL EXCEPTION" in l or "ANR in " + PKG in l or "Process: " + PKG in l and "FATAL" in l)]
 
 
+def prefs_keys(keys):
+    txt = sh("cat /data/data/%s/shared_prefs/sc_app.xml 2>/dev/null" % PKG)
+    out = {}
+    for k in keys:
+        m = re.search(r'<(boolean|string|int|long)\s+name="%s"\s+value="([^"]*)"' % re.escape(k), txt)
+        if m:
+            out[k] = m.group(2)
+        elif re.search(r'<set\s+name="%s"' % re.escape(k), txt):
+            out[k] = "<set>"
+    return out
+
+
+def mmkv_has(needle):
+    data = subprocess.run(["adb", "exec-out", "sh", "-c", "cat /data/data/%s/files/mmkv/* 2>/dev/null" % PKG], capture_output=True, timeout=120).stdout
+    return needle.encode() in data
+
+
 def pkg_info():
     return re.sub(r"\s+", " ", sh("dumpsys package %s | grep -E 'versionName|versionCode' | head -2" % PKG).strip())
 
@@ -138,12 +155,18 @@ def main():
 
     # 2. обновление поверх
     sh("am force-stop %s" % PKG); time.sleep(2)
+    txt = sh("cat /data/data/%s/shared_prefs/sc_app.xml 2>/dev/null" % PKG)
+    if "</map>" in txt:
+        sh("sed -i 's#</map>#<string name=\"e2e_marker\" value=\"kept\" />\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
+    KEYS = ["defaults_v6", "split_mode", "auto", "rules_kind", "direct_removed", "e2e_marker", "ru_direct"]
+    snap_before = prefs_keys(KEYS)
+    log("настройки до обновления: %s" % snap_before)
     prefs_before = sh("ls /data/data/%s/shared_prefs 2>/dev/null" % PKG).split()
     out = adb("install", "-r", NEW, timeout=300)
     info = pkg_info()
     rec("E3", "обновление 1.5.2 → 1.6.0-test1 поверх (install -r)", "Success" in out and "1.6.0-test1" in info, info)
     prefs_after = sh("ls /data/data/%s/shared_prefs 2>/dev/null" % PKG).split()
-    rec("E4", "данные приложения сохранены при обновлении", set(prefs_before) <= set(prefs_after) and len(prefs_before) > 0, "файлов настроек: %d → %d" % (len(prefs_before), len(prefs_after)))
+    rec("E4", "после установки поверх файлы данных на месте", set(prefs_before) <= set(prefs_after) and len(prefs_before) > 0, "файлов настроек: %d → %d" % (len(prefs_before), len(prefs_after)))
 
     # 3. первый запуск новой версии
     adb("logcat", "-c")
@@ -155,6 +178,12 @@ def main():
     rec("E6", "в журнале нет падений и ANR", not crashes(lc), "; ".join(crashes(lc))[:200])
     nr = logcat(r"ScNetRules")
     rec("E7", "правила с сервера получены и приняты (или не изменились)", re.search(r"rules: (accepted|not modified)", nr) is not None, scrub(nr)[-300:].replace("\n", " | "))
+    snap_after = prefs_keys(KEYS)
+    same = all(snap_after.get(k) == v for k, v in snap_before.items())
+    rec("E4b", "настройки пользователя после обновления и первого запуска не изменились", same and snap_after.get("e2e_marker") == "kept", "до=%s после=%s" % (snap_before, snap_after))
+    if os.environ.get("EXPECT_TEST_RULES") == "1":
+        rec("E7b", "серверное правило «нужен VPN» применено к приложению (список обхода пересчитан)", re.search(r"apps: \d+ moved to VPN by server rules", nr) is not None, "")
+        rec("E7c", "серверные домены попали в правила маршрутизации", re.search(r"domains applied to routing: [1-9]", nr) is not None and mmkv_has("domain:e2e-test.example"), "")
     cache = sh("cat /data/data/%s/shared_prefs/sc_netrules.xml 2>/dev/null" % PKG)
     rec("E8", "правила сохранены в кэше приложения", "rules_json" in cache, "размер кэша: %d байт" % len(cache))
 
@@ -170,13 +199,13 @@ def main():
         n2 = dump(); okb = [n for n in find(n2, r"^(OK|ОК|Ok)$")]
         if okb:
             tap(okb[0])
-        t0 = time.time()
+        t0 = time.time() - 8
         while time.time() - t0 < 100 and not tun_up():
             time.sleep(3)
         time.sleep(15)
         shot("03_connected")
         up = tun_up()
-        rec("E9", "VPN поднимается после нажатия «Подключиться»", up, "tun=%s" % up)
+        rec("E9", "VPN поднимается после нажатия «Подключиться», без зависаний (до 100 с)", up, "tun=%s, ждали %.0f с (с учётом 15 с паузы)" % (up, time.time() - t0))
         lc2 = logcat(); open(os.path.join(OUT, "logcat_connect.txt"), "w", encoding="utf-8").write(scrub(lc2))
         nr2 = logcat(r"ScNetRules")
         rec("E10", "замеры узлов отправлены на сервер и принят ответ", re.search(r"probe: sent \d+, accepted -?\d+", nr2) is not None, scrub(nr2)[-300:].replace("\n", " | "))
@@ -194,6 +223,25 @@ def main():
     rec("E14", "повторный холодный запуск: жив, экран не пустой, без падений", alive() and ok and not crashes(lc3), d)
     nr3 = logcat(r"ScNetRules")
     rec("E15", "повторный запуск: правила проверены по ETag", re.search(r"rules: (not modified|accepted)", nr3) is not None, "")
+    # 6. сервер недоступен: адрес блокируется на уровне эмулятора; кэш правил остаётся, приложение не зависает
+    import socket
+    try:
+        ip = socket.gethostbyname("sibirapp.duckdns.org")
+    except Exception:
+        ip = ""
+    if ip:
+        sh("iptables -I OUTPUT -d %s -j REJECT" % ip)
+        sh("am force-stop %s" % PKG); time.sleep(2); adb("logcat", "-c")
+        sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(45)
+        png = shot("05_server_blocked"); ok, d = screen_alive(png)
+        lc4 = logcat(); nr4 = logcat(r"ScNetRules")
+        rec("E17", "сервер недоступен: приложение живо, без падений и ANR", alive() and not crashes(lc4), "")
+        rec("E18", "сервер недоступен: функция сообщает о недоступности и остаётся на кэше/зашитых списках", re.search(r"rules: server unreachable", nr4) is not None
+            and "rules_json" in sh("cat /data/data/%s/shared_prefs/sc_netrules.xml 2>/dev/null" % PKG), scrub(nr4)[-200:].replace("\n", " | "))
+        rec("E19", "сервер недоступен: число обращений функции ограничено (нет лавины запросов)", len(re.findall(r"ScNetRules", nr4)) <= 12, "строк ScNetRules: %d" % len(re.findall(r"ScNetRules", nr4)))
+        sh("iptables -D OUTPUT -d %s -j REJECT" % ip)
+    else:
+        rec("E17", "сервер недоступен (адрес не определён)", False)
     secret = re.search(r"X-App-Token|auth_token|inst_secret", scrub(logcat(r"ScNetRules")))
     rec("E16", "в сообщениях функции нет секретов", secret is None)
     bad = [s for s, ok in RES if not ok]

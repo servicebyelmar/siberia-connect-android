@@ -347,6 +347,7 @@ jobs:
         env:
           OLD_APK: ${{ github.workspace }}/apks/old.apk
           NEW_APK: ${{ github.workspace }}/apks/new.apk
+          EXPECT_TEST_RULES: '1'
           OUT: ${{ github.workspace }}/e2e_out
         with:
           api-level: 34
