@@ -252,9 +252,87 @@ def main():
     sys.exit(1 if bad else 0)
 
 
+def prepare():
+    adb("wait-for-device", timeout=300)
+    for _ in range(90):
+        if sh("getprop sys.boot_completed").strip() == "1":
+            break
+        time.sleep(3)
+    adb("root"); adb("wait-for-device"); time.sleep(3)
+    for s_ in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+        sh("settings put global %s 0" % s_)
+    sh("svc power stayon true"); sh("input keyevent 82")
+    for _ in range(40):
+        if "1 received" in sh("ping -c1 -W3 8.8.8.8"):
+            break
+        time.sleep(3)
+
+
+def main_flagoff():
+    """Сборка с выключенным флагом: поведение 1.5.2 — ни строки в журнале функции, ни кэша, ни применения правил сервера."""
+    prepare()
+    rec("F0", "эмулятор готов, сеть есть", "1 received" in sh("ping -c1 -W3 8.8.8.8"))
+    rec("F1", "установка 1.5.2", "Success" in adb("install", "-r", OLD, timeout=300), pkg_info())
+    sh("appops set %s ACTIVATE_VPN allow" % PKG); sh("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
+    sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(45)
+    ok, d = screen_alive(shot("01_old_152"))
+    rec("F2", "1.5.2 запускается (эталон)", alive() and ok, d)
+    sh("am force-stop %s" % PKG); time.sleep(2)
+    txt = sh("cat /data/data/%s/shared_prefs/sc_app.xml 2>/dev/null" % PKG)
+    if "</map>" in txt:
+        sh("sed -i 's#</map>#<string name=\"e2e_marker\" value=\"kept\" />\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
+    KEYS = ["defaults_v6", "split_mode", "auto", "rules_kind", "direct_removed", "e2e_marker", "ru_direct"]
+    snap_before = prefs_keys(KEYS)
+    out = adb("install", "-r", NEW, timeout=300); info = pkg_info()
+    rec("F3", "обновление поверх 1.5.2 сборкой с выключенным флагом", "Success" in out and "1.6.0-test1-off" in info, info)
+    adb("logcat", "-c")
+    sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(50)
+    ok, d = screen_alive(shot("02_flagoff_launch")); nodes = dump()
+    lc = logcat()
+    rec("F4", "запускается, экран не пустой, без падений и ANR", alive() and ok and not crashes(lc), d)
+    snap_after = prefs_keys(KEYS)
+    rec("F5", "настройки пользователя не изменились", all(snap_after.get(k) == v for k, v in snap_before.items()) and snap_after.get("e2e_marker") == "kept", "до=%s после=%s" % (snap_before, snap_after))
+    nr = logcat(r"ScNetRules")
+    rec("F6", "функция выключена: в журнале нет ни одной строки ScNetRules", nr.strip() == "", scrub(nr)[-200:])
+    rec("F7", "функция выключена: кэш правил не создаётся", "rules_json" not in sh("cat /data/data/%s/shared_prefs/sc_netrules.xml 2>/dev/null" % PKG))
+    rec("F8", "функция выключена: серверные правила (тестовый домен) НЕ применены к маршрутизации", not mmkv_has("domain:e2e-test.example"))
+    L = labels(nodes); btn = find(nodes, r"^(Подключиться|Подключить VPN|Подключить)$")
+    if not btn:
+        rec("F9", "кнопка подключения найдена", False, "метки: " + ", ".join(L[:25]))
+    else:
+        adb("logcat", "-c"); tap(btn[0]); time.sleep(8)
+        okb = find(dump(), r"^(OK|ОК|Ok)$")
+        if okb:
+            tap(okb[0])
+        t0 = time.time() - 8
+        while time.time() - t0 < 100 and not tun_up():
+            time.sleep(3)
+        time.sleep(15); shot("03_connected")
+        rec("F9", "VPN поднимается как в 1.5.2, без зависаний", tun_up(), "ждали %.0f с" % (time.time() - t0))
+        lc2 = logcat()
+        rec("F10", "при подключении функция молчит (нет замеров и советов)", logcat(r"ScNetRules").strip() == "" and not crashes(lc2) and alive())
+        sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)
+        rec("F11", "VPN отключается", not tun_up() and alive())
+    import socket
+    try:
+        ip = socket.gethostbyname("sibirapp.duckdns.org")
+    except Exception:
+        ip = ""
+    if ip:
+        sh("iptables -I OUTPUT -d %s -j REJECT" % ip)
+        sh("am force-stop %s" % PKG); time.sleep(2); adb("logcat", "-c")
+        sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(40)
+        lc4 = logcat()
+        rec("F12", "сервер недоступен: приложение живо, без падений", alive() and not crashes(lc4) and logcat(r"ScNetRules").strip() == "")
+        sh("iptables -D OUTPUT -d %s -j REJECT" % ip)
+    bad = [x for x, ok_ in RES if not ok_]
+    log("ИТОГ (flag off): %d проверок, не пройдено: %s" % (len(RES), bad or "нет"))
+    sys.exit(1 if bad else 0)
+
+
 if __name__ == "__main__":
     try:
-        main()
+        main_flagoff() if os.environ.get("E2E_MODE") == "flagoff" else main()
     except SystemExit:
         raise
     except Exception as e:      # любое исключение — это тоже результат: фиксируем и выходим с ошибкой
