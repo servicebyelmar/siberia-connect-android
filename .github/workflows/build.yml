@@ -200,7 +200,7 @@ jobs:
         ./gradlew assemblePlaystoreMobileRelease assemblePlaystoreTvRelease assemblePlaystoreIcetestRelease -PscVersionCode=${{ inputs.sc_version_code }} -PscVersionName=${{ inputs.sc_version_name }} -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
     
     - name: Publish release APK (release/android-* branches)
-      if: ${{ success() && startsWith(github.ref, 'refs/heads/release/android-') }}
+      if: ${{ success() && startsWith(github.ref, 'refs/heads/release/android-') && !endsWith(github.ref, '-nopub') }}
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
@@ -264,13 +264,13 @@ jobs:
     # netrules_v1 (тестовая ветка): та же сборка с ВЫКЛЮЧЕННЫМ флагом — для проверки «функция выключена = поведение 1.5.2» в эмуляторе.
     # Идёт последней: публикация и прочие артефакты уже готовы и этих файлов не видят.
     - name: Build flag-off APK (test branch only)
-      if: ${{ success() && github.ref == 'refs/heads/release/android-1.6.0-test1' }}
+      if: ${{ success() && startsWith(github.ref, 'refs/heads/release/android-1.6.0-test1') }}
       run: |
         cd ${{ github.workspace }}/V2rayNG
         ./gradlew assemblePlaystoreMobileRelease -PscVersionCode=801 -PscVersionName=1.6.0-test1-off -PscNetRules=false -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
 
     - name: Upload flag-off APK
-      if: ${{ success() && github.ref == 'refs/heads/release/android-1.6.0-test1' }}
+      if: ${{ success() && startsWith(github.ref, 'refs/heads/release/android-1.6.0-test1') }}
       uses: actions/upload-artifact@v7
       with:
         name: flagoff-apk
@@ -489,5 +489,69 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: netrules-e2e-flagoff
+          path: e2e_out
+          if-no-files-found: ignore
+
+  # 10 холодных запусков каждой из трёх сборок (1.5.2 эталон, 1.6.0-test1 ON, 1.6.0-test1 OFF); только ветка -nopub, публикации нет.
+  netrules-coldstart:
+    needs: build
+    if: ${{ endsWith(github.ref, '-nopub') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Download candidate builds
+        uses: actions/download-artifact@v8
+        with:
+          path: apks/dl
+
+      - name: Fetch previous public build 1.5.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apks
+          gh release download android-v1.5.2-90 --repo "$GITHUB_REPOSITORY" --pattern 'SiberiaConnect_1.5.2_universal.apk' --output old.apk
+          cp "$(find dl/universal-apk -name '*.apk' | head -1)" new.apk
+          cp "$(find dl/flagoff-apk -name '*.apk' | head -1)" off.apk
+          sha256sum old.apk new.apk off.apk
+          pip install --quiet pillow
+
+      - name: Emulator and scenarios (cold starts)
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OLD_APK: ${{ github.workspace }}/apks/old.apk
+          NEW_APK: ${{ github.workspace }}/apks/new.apk
+          OFF_APK: ${{ github.workspace }}/apks/off.apk
+          OUT: ${{ github.workspace }}/e2e_out
+          E2E_MODE: coldstart
+          COLD_N: '10'
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          ram-size: 4096M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -dns-server 8.8.8.8,1.1.1.1
+          script: python3 e2e/netrules_smoke.py
+
+      - name: E2E summary (annotations)
+        if: always()
+        env:
+          OUT: ${{ github.workspace }}/e2e_out
+        run: python3 e2e/summary.py COLDSTART
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: netrules-coldstart
           path: e2e_out
           if-no-files-found: ignore

@@ -510,9 +510,56 @@ def main_flagoff():
     sys.exit(1 if bad else 0)
 
 
+def start_timing(act):
+    """am start -W: ждёт, пока запуск завершится, и печатает ThisTime/TotalTime (мс)."""
+    out = sh("am start -W -n %s/%s" % (PKG, act), timeout=120)
+    m = re.search(r"TotalTime:\s*(\d+)", out)
+    st = re.search(r"Status:\s*(\w+)", out)
+    return (int(m.group(1)) if m else None), (st.group(1) if st else "?")
+
+
+def main_coldstart():
+    """Холодные запуски без VPN: force-stop → запуск → 25 с → живой процесс, экран не пустой, нет падений/ANR. N на каждую из трёх сборок."""
+    prepare()
+    N = int(os.environ.get("COLD_N", "10"))
+    OFF = os.environ["OFF_APK"]
+    rec("C0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok())
+    variants = [("1.5.2 (эталон)", "old", OLD), ("1.6.0-test1 ON", "on", NEW), ("1.6.0-test1 OFF", "off", OFF)]
+    stats = {}
+    for label, key, apk in variants:
+        out = adb("install", "-r", apk, timeout=300)
+        rec("C-%s-install" % key, "установка %s" % label, "Success" in out, pkg_info())
+        sh("appops set %s ACTIVATE_VPN allow" % PKG); sh("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
+        sh("am force-stop %s" % PKG); time.sleep(2)
+        t, st = start_timing(ACT); time.sleep(40)          # прогрев (не считается): оптимизация кода после установки, первичная настройка
+        log("[прогрев %s] запуск %s мс, статус %s, %s" % (label, t, st, diag()))
+        times, good = [], 0
+        for i in range(1, N + 1):
+            sh("am force-stop %s" % PKG); time.sleep(3)
+            adb("logcat", "-c")
+            t, st = start_timing(ACT)
+            time.sleep(25)
+            png = shot("cold_%s_%02d" % (key, i)); ok, d = screen_alive(png)
+            lc = logcat(); cr = crashes(lc)
+            al = alive()
+            passed = al and ok and not cr and st == "ok"
+            if passed:
+                good += 1
+            if t:
+                times.append(t)
+            rec("C-%s-%02d" % (key, i), "%s: холодный запуск %d из %d" % (label, i, N), passed,
+                "запуск=%s мс, статус=%s, %s | %s" % (t, st, d, diag(lc)))
+        stats[label] = (good, N, times)
+        rec("C-%s-sum" % key, "%s: итог — %d из %d холодных запусков без сбоев" % (label, good, N), good == N,
+            "время запуска мс: мин %s / медиана %s / макс %s" % (min(times) if times else None, sorted(times)[len(times) // 2] if times else None, max(times) if times else None))
+    bad = [x for x, ok_ in RES if not ok_]
+    log("ИТОГ (cold starts): %s | не пройдено: %s" % ({k: "%d/%d" % (v[0], v[1]) for k, v in stats.items()}, bad or "нет"))
+    sys.exit(1 if bad else 0)
+
+
 if __name__ == "__main__":
     try:
-        main_flagoff() if os.environ.get("E2E_MODE") == "flagoff" else main()
+        (main_flagoff if os.environ.get("E2E_MODE") == "flagoff" else main_coldstart if os.environ.get("E2E_MODE") == "coldstart" else main)()
     except SystemExit:
         raise
     except Exception as e:      # любое исключение — это тоже результат: фиксируем и выходим с ошибкой
