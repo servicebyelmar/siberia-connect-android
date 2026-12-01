@@ -114,13 +114,32 @@ jobs:
         fileName: "android_keystore.jks"
         encodedString: ${{ secrets.APP_KEYSTORE_BASE64 }}
 
+    - name: Cache Robolectric artifacts
+      uses: actions/cache@v6
+      with:
+        path: ~/.m2/repository/org/robolectric
+        key: robolectric-android-all-${{ hashFiles('V2rayNG/app/build.gradle.kts', 'V2rayNG/gradle/libs.versions.toml') }}
+
     - name: Unit tests (Siberia Connect auth, update channel, node memory)
       run: |
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --tests "com.v2ray.ang.handler.ScNetRulesTest" --no-daemon 2>&1 | tee /tmp/unit.log
-        exit ${PIPESTATUS[0]}
+        run_tests() {
+          ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --tests "com.v2ray.ang.handler.ScNetRulesTest" --no-daemon 2>&1 | tee "$1"
+          return ${PIPESTATUS[0]}
+        }
+        if ! run_tests /tmp/unit.log; then
+          # Единственный разрешённый повтор — сбой СКАЧИВАНИЯ библиотек Robolectric/Maven (сеть раннера), а не упавший тест
+          if grep -q -E "MavenArtifactFetcher|Failed to fetch|Could not (resolve|download|GET)|Read timed out|Connection reset|Premature EOF" /tmp/unit.log \
+             && ! grep -q -E "AssertionError: (expected|Expected)|ComparisonFailure|AssertionFailedError" /tmp/unit.log; then
+            echo "::warning title=unit::сбой скачивания зависимостей тестов — единственный повтор"
+            cp /tmp/unit.log /tmp/unit.first.log
+            run_tests /tmp/unit.log || exit 1
+          else
+            exit 1
+          fi
+        fi
 
     - name: Unit test failure summary (annotations)
       if: failure()
