@@ -98,10 +98,43 @@ def net_ok():
     return "VALIDATED" in sh("dumpsys connectivity", timeout=60)
 
 
-def http_ip(host, path="/"):
-    out = sh("printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, host), timeout=40)
-    m = re.search(r"\r?\n\r?\n.*?(\d{1,3}(?:\.\d{1,3}){3})", out, re.S)
-    return m.group(1) if m else None
+RAW = []     # сырые ответы измерений адреса (для разбора; очищаются от лишнего)
+
+
+def valid_ip(x):
+    """Публичный IPv4: не пусто, не локальный/частный."""
+    m = re.fullmatch(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})", x or "")
+    if not m:
+        return False
+    a, b = int(m.group(1)), int(m.group(2))
+    if any(int(g) > 255 for g in m.groups()) or a in (0, 10, 127) or (a == 169 and b == 254) or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168):
+        return False
+    return True
+
+
+def http_ip(host, path="/", tries=5):
+    """Внешний адрес глазами эмулятора: HTTP-запрос к сервису «мой IP», до 5 попыток, ответ берётся только из ТЕЛА ответа 200."""
+    for i in range(tries):
+        out = sh("printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, host), timeout=40)
+        head, _, body = out.replace("\r", "").partition("\n\n")
+        ok200 = head.lstrip().startswith("HTTP/") and " 200" in head.split("\n")[0]
+        cand = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", body or "")
+        RAW.append("%s try%d: head=%r body=%r" % (host, i + 1, head[:40], (body or "")[:40]))
+        if ok200 and cand and valid_ip(cand.group(1)):
+            return cand.group(1)
+        time.sleep(4)
+    return None
+
+
+def runner_ip(url):
+    """Адрес самого раннера (эмулятор выходит наружу через него) — независимая от эмулятора точка отсчёта."""
+    import urllib.request
+    try:
+        t = urllib.request.urlopen(url, timeout=15).read().decode().strip().strip('"')
+        m = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", t)
+        return m.group(1) if m and valid_ip(m.group(1)) else None
+    except Exception:
+        return None
 
 
 def ui_summary(nodes):
@@ -125,13 +158,17 @@ def tun_bytes():
 
 
 def traffic_proof(base_ip, base_ru):
-    """Доказательство прохождения трафика: байты туннеля растут, зарубежный адрес сменился, российский остался прежним (прямо)."""
+    """Доказательство прохождения трафика через туннель. Условия жёсткие: оба адреса получены и валидны (не 127.x, не пусто),
+    зарубежный ОТЛИЧАЕТСЯ от адреса раннера (трафик вышел через узел), российский РАВЕН адресу раннера (пошёл напрямую),
+    байты туннельного интерфейса выросли."""
     b0 = tun_bytes()
     vpn_ip = http_ip("api.ipify.org")
     ru_ip = http_ip("ipv4-internet.yandex.net", "/api/v0/ip")
     b1 = tun_bytes()
-    return {"vpn_ip": vpn_ip, "ru_ip": ru_ip, "bytes": b1 - b0, "ok_foreign": vpn_ip is not None and vpn_ip != base_ip,
-            "ok_ru_direct": ru_ip is not None and base_ru is not None and ru_ip == base_ru, "ok_bytes": (b1 - b0) > 500}
+    return {"vpn_ip": vpn_ip, "ru_ip": ru_ip, "bytes": b1 - b0,
+            "ok_foreign": valid_ip(vpn_ip) and valid_ip(base_ip) and vpn_ip != base_ip,
+            "ok_ru_direct": valid_ip(ru_ip) and valid_ip(base_ru) and ru_ip == base_ru and ru_ip != vpn_ip,
+            "ok_bytes": (b1 - b0) > 500}
 
 
 def tun_up():
@@ -189,9 +226,11 @@ def main():
         if net_ok():
             break
         time.sleep(3)
-    base_ip = http_ip("api.ipify.org")
-    base_ru = http_ip("ipv4-internet.yandex.net", "/api/v0/ip")
-    rec("E0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok(), "android %s, внешний адрес без VPN: %s, российский: %s" % (sh("getprop ro.build.version.release").strip(), base_ip, base_ru))
+    base_ip = runner_ip("https://api.ipify.org")
+    base_ru = runner_ip("https://ipv4-internet.yandex.net/api/v0/ip")
+    emu_ip = http_ip("api.ipify.org")
+    rec("E0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok() and valid_ip(base_ip), "android %s, адрес раннера (точка отсчёта): %s, российский сервис видит раннер как: %s" % (sh("getprop ro.build.version.release").strip(), base_ip, base_ru))
+    rec("E0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])))
 
     # 1. прежняя версия 1.5.2
     rec("E1", "установка 1.5.2", "Success" in adb("install", "-r", OLD, timeout=300), pkg_info())
@@ -259,6 +298,10 @@ def main():
     nr2 = logcat(r"ScNetRules")
     rec("E10", "замеры узлов отправлены на сервер и принят ответ", re.search(r"probe: sent \d+, accepted -?\d+", nr2) is not None, scrub(nr2)[-300:].replace("\n", " | "))
     rec("E11", "запрос совета выполнен", re.search(r"advice: best=", nr2) is not None, "")
+    if os.environ.get("EXPECT_TEST_ADVICE") == "1":
+        m = re.search(r"pick: advice best=(\d+) avoid=(\d+) chosenRank=(\d) candidates=(\d+)", nr2)
+        rec("E11b", "совет сервера дошёл до клиента и участвовал в выборе узла (есть «советуют» и «не советуют», выбранный узел НЕ из «не советуют»)",
+            m is not None and int(m.group(1)) >= 1 and int(m.group(2)) >= 1 and m.group(3) != "2", (m.group(0) if m else "строки pick нет") + " | " + scrub(nr2)[-250:].replace("\n", " | "))
     rec("E12", "после подключения нет падений", alive() and not crashes(lc2))
     sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)
     rec("E13", "VPN отключается, приложение живо", alive() and not tun_up(), "tun=%s" % tun_up())
@@ -361,9 +404,11 @@ def prepare():
 def main_flagoff():
     """Сборка с выключенным флагом: поведение 1.5.2 — ни строки в журнале функции, ни кэша, ни применения правил сервера."""
     prepare()
-    base_ip = http_ip("api.ipify.org")
-    base_ru = http_ip("ipv4-internet.yandex.net", "/api/v0/ip")
-    rec("F0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok(), "внешний адрес без VPN: %s" % base_ip)
+    base_ip = runner_ip("https://api.ipify.org")
+    base_ru = runner_ip("https://ipv4-internet.yandex.net/api/v0/ip")
+    emu_ip = http_ip("api.ipify.org")
+    rec("F0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok() and valid_ip(base_ip), "адрес раннера (точка отсчёта): %s, российский сервис видит раннер как: %s" % (base_ip, base_ru))
+    rec("F0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])))
     rec("F1", "установка 1.5.2", "Success" in adb("install", "-r", OLD, timeout=300), pkg_info())
     sh("appops set %s ACTIVATE_VPN allow" % PKG); sh("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
     sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(45)

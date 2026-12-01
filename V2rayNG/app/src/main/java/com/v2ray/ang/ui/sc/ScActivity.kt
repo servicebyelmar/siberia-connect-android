@@ -864,6 +864,8 @@ class ScActivity : ComponentActivity() {
         val pick = ok.filter { res[it]!! <= best + slack }
             .minWithOrNull(compareBy({ adviceOf(list[it], advice) }, { nodeOf(rank, list[it])?.rank ?: 99 }, { it })) ?: return
         MmkvManager.setSelectServer(list[pick])
+        // netrules_v1: как совет участвовал в выборе (место выбранного узла: 0 советуют, 1 нет мнения, 2 не советуют)
+        if (advice != null) android.util.Log.i("ScNetRules", "pick: advice best=${advice.best.size} avoid=${advice.avoid.size} chosenRank=${adviceOf(list[pick], advice)} candidates=${ok.size}")
     }
 
     private fun measureOne(guid: String): Long {
