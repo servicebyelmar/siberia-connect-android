@@ -95,9 +95,6 @@ object ScTelemetry {
     private val ring = java.util.ArrayDeque<String>()
     private val lastSent = HashMap<String, Long>()
     private val inFlight = HashSet<String>()
-    private var wakeAt = 0L
-    private var userStopAt = 0L
-    private var restartAt = 0L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Сервер принял отчёт: код обращения INC-XXXXXX (экран показывает «Написать в поддержку»). */
@@ -120,13 +117,13 @@ object ScTelemetry {
     /** Название сервера для отчёта (по guid в MMKV). */
     fun locationOf(guid: String?): String = guid?.let { runCatching { MmkvManager.decodeServerConfig(it)?.remarks }.getOrNull() }.orEmpty()
 
-    fun noteWake() = synchronized(lock) { wakeAt = System.currentTimeMillis() }
+    fun noteWake() = ScStopMarksHolder.marks.noteWake()
 
     /** VPN остановил пользователь или само приложение: ближайшие секунды сбоем не считаются. */
-    fun noteUserStop() = synchronized(lock) { userStopAt = System.currentTimeMillis() }
+    fun noteUserStop() = ScStopMarksHolder.marks.noteUserStop()      // метка общая для процессов (UI и :daemon), см. ScStopMarks
 
     /** Приложение само перезапускает ядро (смена сервера, обновление ключа): кратковременная остановка — не «обрыв сессии». */
-    fun noteAppRestart() = synchronized(lock) { restartAt = System.currentTimeMillis() }
+    fun noteAppRestart() = ScStopMarksHolder.marks.noteAppRestart()
 
     private fun secSince(t: Long): Double = if (t == 0L) Double.POSITIVE_INFINITY else (System.currentTimeMillis() - t) / 1000.0
 
@@ -134,8 +131,8 @@ object ScTelemetry {
 
     private fun snap(reason: String): Snap = synchronized(lock) {
         // перезапуск ядра приложением глушит только отчёт «обрыв сессии»; сбои подключения после перезапуска (все серверы молчат) остаются
-        val stop = if (reason == ScTelemetryGate.SESSION_DROPPED) minOf(secSince(userStopAt), secSince(restartAt)) else secSince(userStopAt)
-        Snap(secSince(wakeAt), stop, secSince(lastSent[reason] ?: 0L))
+        val marks = ScStopMarksHolder.marks
+        Snap(marks.secSinceWake(), marks.secSinceStop(reason == ScTelemetryGate.SESSION_DROPPED), secSince(lastSent[reason] ?: 0L))
     }
 
     /** Поставить отчёт в очередь; фильтры и сеть — в фоне. delayMs — если стоит подождать, пока сеть успокоится. */

@@ -22,6 +22,7 @@ import com.v2ray.ang.extension.delay
 import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
+import com.v2ray.ang.handler.ScStopMarksHolder
 import com.v2ray.ang.handler.ScWatchdog
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SpeedtestManager
@@ -482,6 +483,8 @@ object CoreServiceManager {
 
                 AppConfig.MSG_STATE_STOP -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Stop service")
+                    // команда остановки: единая точка всех путей (кнопка, ярлык, плитка, виджет, «Стоп» в уведомлении) — это не сбой VPN
+                    ScStopMarksHolder.marks.noteUserStop()
                     serviceControl.stopService()
                 }
 
@@ -490,6 +493,7 @@ object CoreServiceManager {
                     // The UI and daemon run in separate processes, so acknowledge the active
                     // daemon before stopping it instead of relying on possibly stale UI state.
                     if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
+                    ScStopMarksHolder.marks.noteAppRestart()      // перезапуск по команде — не «обрыв сессии»
 
                     val pendingResult = goAsync()
                     CoroutineScope(Dispatchers.Default).launch {
