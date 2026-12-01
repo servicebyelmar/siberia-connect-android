@@ -119,7 +119,30 @@ jobs:
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --no-daemon
+        ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --tests "com.v2ray.ang.handler.ScNetRulesTest" --no-daemon 2>&1 | tee /tmp/unit.log
+        exit ${PIPESTATUS[0]}
+
+    - name: Unit test failure summary (annotations)
+      if: failure()
+      run: |
+        # причина падения — в аннотации запуска (читается без прав на журналы)
+        grep -E "^e: |FAILED|AssertionError|Exception:|error:|What went wrong" -A2 /tmp/unit.log | grep -v "^--" | head -14 | while IFS= read -r l; do
+          l="${l//%/%25}"; echo "::error title=unit::${l:0:700}"
+        done
+        python3 - <<'PY'
+        import glob, re, xml.etree.ElementTree as ET
+        n = 0
+        for f in glob.glob("V2rayNG/app/build/test-results/**/*.xml", recursive=True):
+            try: r = ET.parse(f).getroot()
+            except Exception: continue
+            for tc in r.iter("testcase"):
+                for k in ("failure", "error"):
+                    for e in tc.findall(k):
+                        n += 1
+                        if n <= 8:
+                            m = (e.get("message") or "")[:500].replace("%", "%25").replace("\n", " ")
+                            print("::error title=%s.%s::%s" % (tc.get("classname","").split(".")[-1], tc.get("name"), m))
+        PY
 
     - name: Upload unit test report
       if: always()
