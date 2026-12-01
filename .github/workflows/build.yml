@@ -287,3 +287,59 @@ jobs:
           name: e2e-out
           path: e2e_out
           if-no-files-found: ignore
+
+  # netrules_v1 (только тестовая ветка 1.6.0-test1): сборка в эмуляторе — обновление поверх 1.5.2, запуск (экран не пустой, без падений),
+  # получение правил, подключение VPN, отправка замеров и совета. Результат — артефакт netrules-e2e (снимки экрана, журналы).
+  netrules-e2e:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/release/android-1.6.0-test1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Download candidate build
+        uses: actions/download-artifact@v8
+        with:
+          name: universal-apk
+          path: apks/new
+
+      - name: Fetch previous public build 1.5.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd apks
+          gh release download android-v1.5.2-90 --repo "$GITHUB_REPOSITORY" --pattern 'SiberiaConnect_1.5.2_universal.apk' --output old.apk
+          cp "$(find new -name '*.apk' | head -1)" new.apk
+          sha256sum old.apk new.apk
+          pip install --quiet pillow
+
+      - name: Emulator and scenarios
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OLD_APK: ${{ github.workspace }}/apks/old.apk
+          NEW_APK: ${{ github.workspace }}/apks/new.apk
+          OUT: ${{ github.workspace }}/e2e_out
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          ram-size: 4096M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -dns-server 8.8.8.8,1.1.1.1
+          script: python3 e2e/netrules_smoke.py
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: netrules-e2e
+          path: e2e_out
+          if-no-files-found: ignore

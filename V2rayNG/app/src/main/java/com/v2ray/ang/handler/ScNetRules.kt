@@ -4,11 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Log
 import android.telephony.TelephonyManager
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.ui.sc.ScActivity
 import com.v2ray.ang.ui.sc.ScNetRulesPolicy
-import com.v2ray.ang.util.LogUtil
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -32,12 +32,23 @@ object ScNetRules {
     private const val K_ETAG = "rules_etag"
     private const val K_PROBE_AT = "probe_at"
 
-    private val local: Boolean get() = BuildConfig.NETRULES
+    private val local: Boolean get() = testLocal ?: BuildConfig.NETRULES
+
+    // только для тестов: подмена флага сборки и адресов сервера
+    @Volatile internal var testLocal: Boolean? = null
+    @Volatile internal var testBases: List<String>? = null
+
+    private fun bases(): List<String> = testBases ?: listOf(ScActivity.PRIMARY_HOST, ScActivity.FALLBACK_HOST).map { "https://$it/app/api/v1/" }
+
+    internal fun resetForTest() { memJson = null; memRules = null; memFlags = null; advice = null; builtinSizes = 0 to 0 }
 
     @Volatile private var memJson: String? = null
     @Volatile private var memRules: ScNetRulesPolicy.Rules? = null
     @Volatile private var memFlags: ScNetRulesPolicy.Flags? = null
     @Volatile private var advice: Triple<String, Long, ScNetRulesPolicy.Advice?>? = null     // (сеть, когда получен, совет)
+
+    /** Диагностика в logcat (уровень info): без токенов, адресов и данных пользователя. */
+    private fun note(msg: String) { runCatching { Log.i(TAG, msg) } }
 
     private fun sp(ctx: Context): SharedPreferences = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -102,19 +113,22 @@ object ScNetRules {
         if (!local) return false
         loadCache(ctx)
         val etag = sp(ctx).getString(K_ETAG, null)
-        for (host in listOf(ScActivity.PRIMARY_HOST, ScActivity.FALLBACK_HOST)) {
-            val r = request(host, "netrules", "GET", null, null, etag) ?: continue
-            if (r.first == 304) return false
+        for (base in bases()) {
+            val r = request(base, "netrules", "GET", null, null, etag) ?: continue
+            if (r.first == 304) { note("rules: not modified"); return false }
             if (r.first !in 200..299) continue
             val (d, n) = builtinSizes
-            val parsed = parse(r.second, d, n) ?: return false          // сервер ответил, но ответ странный — игнорируем целиком
+            val parsed = parse(r.second, d, n)
+            if (parsed == null) { note("rules: answer rejected, builtin lists stay"); return false }      // ответ странный — игнорируем целиком
             val changed = memRules != parsed.first || memFlags != parsed.second
             sp(ctx).edit().putString(K_JSON, r.second).putString(K_ETAG, r.third).apply()
             memJson = r.second
             memRules = parsed.first
             memFlags = parsed.second
+            note("rules: accepted direct=${parsed.first.directApps.size} needVpn=${parsed.first.needVpn.size} domains=${parsed.first.domains.size} changed=$changed")
             return changed
         }
+        note("rules: server unreachable, builtin lists stay")
         return false
     }
 
@@ -166,18 +180,26 @@ object ScNetRules {
         val now = System.currentTimeMillis()
         if (!ScNetRulesPolicy.shouldSend(sp(app).getLong(K_PROBE_AT, 0L), now)) return
         sp(app).edit().putLong(K_PROBE_AT, now).apply()
-        Thread {
-            runCatching {
-                val (op, mob) = netInfo(app)
-                val r = JSONArray()
-                probes.forEach { r.put(JSONObject().put("h", it.host).put("p", it.port).put("ok", it.ok).put("ms", it.ms)) }
-                val body = JSONObject().put("op", op).put("mob", mob).put("direct", direct).put("r", r)
-                for (host in listOf(ScActivity.PRIMARY_HOST, ScActivity.FALLBACK_HOST)) {
-                    val res = request(host, "netprobe", "POST", body.toString(), token, null) ?: continue
-                    if (res.first in 200..299 || res.first == 401 || res.first == 429) break      // принято или повторять бессмысленно
-                }
+        Thread { runCatching { sendNow(app, token, probes, direct) } }.apply { isDaemon = true; name = "sc-netprobe" }.start()
+    }
+
+    /** Синхронная отправка замеров; возвращает, сколько записей принял сервер (null — не дошло). */
+    internal fun sendNow(app: Context, token: String, probes: List<ScNetRulesPolicy.Probe>, direct: Boolean): Int? {
+        val (op, mob) = netInfo(app)
+        val r = JSONArray()
+        probes.forEach { r.put(JSONObject().put("h", it.host).put("p", it.port).put("ok", it.ok).put("ms", it.ms)) }
+        val body = JSONObject().put("op", op).put("mob", mob).put("direct", direct).put("r", r)
+        for (base in bases()) {
+            val res = request(base, "netprobe", "POST", body.toString(), token, null) ?: continue
+            if (res.first in 200..299) {
+                val n = runCatching { JSONObject(res.second).optInt("accepted", -1) }.getOrDefault(-1)
+                note("probe: sent ${probes.size}, accepted $n")
+                return n
             }
-        }.apply { isDaemon = true; name = "sc-netprobe" }.start()
+            note("probe: server answered ${res.first}")
+            if (res.first == 401 || res.first == 429) return null      // повторять бессмысленно
+        }
+        return null
     }
 
     /** Совет по текущей сети (блокирующий вызов, ждёт не дольше ~3 с на адрес — вызывать параллельно с другой работой). */
@@ -188,8 +210,8 @@ object ScNetRules {
         advice?.let { if (it.first == key && ScNetRulesPolicy.fresh(it.second, now)) return it.third }
         val (op, mob) = netInfo(ctx.applicationContext)
         val q = "netadvice?direct=1&mob=${if (mob) 1 else 0}" + if (op.isNotEmpty()) "&op=$op" else ""
-        for (host in listOf(ScActivity.PRIMARY_HOST, ScActivity.FALLBACK_HOST)) {
-            val r = request(host, q, "GET", null, token, null, 3000, 3000) ?: continue
+        for (base in bases()) {
+            val r = request(base, q, "GET", null, token, null, 3000, 3000) ?: continue
             if (r.first == 401 || r.first == 429) break
             if (r.first !in 200..299) continue
             val adv = runCatching {
@@ -198,6 +220,7 @@ object ScNetRules {
                 if (j.optBoolean("ok")) ScNetRulesPolicy.Advice(strs("best"), strs("avoid")) else null
             }.getOrNull()
             advice = Triple(key, now, adv)
+            note("advice: best=${adv?.best?.size} avoid=${adv?.avoid?.size}")
             return adv
         }
         return null
@@ -214,10 +237,10 @@ object ScNetRules {
 
     /** (код ответа, тело, ETag) или null, если связи нет. Токен в журнал не пишется. */
     private fun request(
-        host: String, path: String, method: String, body: String?, token: String?, etag: String?,
+        base: String, path: String, method: String, body: String?, token: String?, etag: String?,
         connectMs: Int = 4000, readMs: Int = 5000,
     ): Triple<Int, String, String?>? = try {
-        val c = URL("https://$host/app/api/v1/$path").openConnection() as HttpURLConnection
+        val c = URL(base + path).openConnection() as HttpURLConnection
         c.requestMethod = method
         c.connectTimeout = connectMs
         c.readTimeout = readMs
@@ -235,7 +258,7 @@ object ScNetRules {
         c.disconnect()
         Triple(code, text, tag)
     } catch (e: Exception) {
-        LogUtil.i(TAG, "$path via $host: ${e.javaClass.simpleName}")
+        note("${path.substringBefore('?')}: ${e.javaClass.simpleName}")
         null
     }
 }
