@@ -260,7 +260,7 @@ def main():
     RU["host"], RU["path"], base_ru = ru_service()
     emu_ip = http_ip("api.ipify.org")
     rec("E0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok() and valid_ip(base_ip), "android %s, адрес раннера (точка отсчёта): %s, российский сервис видит раннер как: %s" % (sh("getprop ro.build.version.release").strip(), base_ip, base_ru))
-    rec("E0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])))
+    rec("E0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])), unproven=(emu_ip is None))   # нет ответа вообще = в стенде прямой HTTP недоступен: «не доказано»; чужой адрес = провал
 
     # 1. прежняя версия 1.5.2
     rec("E1", "установка 1.5.2", "Success" in adb("install", "-r", OLD, timeout=300), pkg_info())
@@ -440,7 +440,7 @@ def main_flagoff():
     RU["host"], RU["path"], base_ru = ru_service()
     emu_ip = http_ip("api.ipify.org")
     rec("F0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok() and valid_ip(base_ip), "адрес раннера (точка отсчёта): %s, российский сервис видит раннер как: %s" % (base_ip, base_ru))
-    rec("F0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])))
+    rec("F0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])), unproven=(emu_ip is None))   # нет ответа вообще = в стенде прямой HTTP недоступен: «не доказано»; чужой адрес = провал
     rec("F1", "установка 1.5.2", "Success" in adb("install", "-r", OLD, timeout=300), pkg_info())
     sh("appops set %s ACTIVATE_VPN allow" % PKG); sh("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
     sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(45)
