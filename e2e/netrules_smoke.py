@@ -238,6 +238,14 @@ def mmkv_has(needle):
     return needle.encode() in data
 
 
+def diag(lc=None):
+    """Состояние приложения для разбора: жив ли процесс, какая активность сверху, строки о падениях именно этого пакета."""
+    top = re.sub(r"\s+", " ", sh("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -1").strip())[:140]
+    txt = lc if lc is not None else logcat()
+    bad = [l for l in txt.splitlines() if (PKG in l and ("FATAL" in l or "ANR" in l or "died" in l.lower())) or "FATAL EXCEPTION" in l or "Process " + PKG + " (pid" in l and "has died" in l]
+    return "alive=%s, top=%s, падения/смерть процесса: %s" % (alive(), top, "; ".join(bad[:3])[:300] or "нет")
+
+
 def pkg_info():
     return re.sub(r"\s+", " ", sh("dumpsys package %s | grep -E 'versionName|versionCode' | head -2" % PKG).strip())
 
@@ -268,7 +276,7 @@ def main():
     sh("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
     sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(45)
     png = shot("01_old_152"); ok, d = screen_alive(png)
-    rec("E2", "1.5.2 запускается и показывает интерфейс (эталон)", alive() and ok, d)
+    rec("E2", "1.5.2 запускается и показывает интерфейс (эталон)", alive() and ok, d + " | " + diag())
 
     # 2. обновление поверх
     sh("am force-stop %s" % PKG); time.sleep(2)
@@ -445,7 +453,7 @@ def main_flagoff():
     sh("appops set %s ACTIVATE_VPN allow" % PKG); sh("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
     sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(45)
     ok, d = screen_alive(shot("01_old_152"))
-    rec("F2", "1.5.2 запускается (эталон)", alive() and ok, d)
+    rec("F2", "1.5.2 запускается (эталон)", alive() and ok, d + " | " + diag())
     sh("am force-stop %s" % PKG); time.sleep(2)
     txt = sh("cat /data/data/%s/shared_prefs/sc_app.xml 2>/dev/null" % PKG)
     if "</map>" in txt:
@@ -458,7 +466,7 @@ def main_flagoff():
     sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(50)
     ok, d = screen_alive(shot("02_flagoff_launch")); nodes = dump()
     lc = logcat()
-    rec("F4", "запускается, экран не пустой, без падений и ANR", alive() and ok and not crashes(lc), d)
+    rec("F4", "запускается, экран не пустой, без падений и ANR", alive() and ok and not crashes(lc), d + " | " + diag(lc))
     snap_after = prefs_keys(KEYS)
     rec("F5", "настройки пользователя не изменились", all(snap_after.get(k) == v for k, v in snap_before.items()) and snap_after.get("e2e_marker") == "kept", "до=%s после=%s" % (snap_before, snap_after))
     nr = logcat(r"ScNetRules")
