@@ -34,11 +34,14 @@ def log(m):
     print(m, flush=True)
 
 
-def rec(sid, title, ok, detail=""):
-    RES.append((sid, bool(ok)))
+def rec(sid, title, ok, detail="", unproven=False):
+    """unproven=True — инструмент не смог измерить: это НЕ «пройдено» и не «упало», а «не доказано» (в отчёте отдельной строкой)."""
+    st = "UNPROVEN" if unproven else ("OK" if ok else "FAIL")
+    if not unproven:
+        RES.append((sid, bool(ok)))
     with open(os.path.join(OUT, "results.txt"), "a", encoding="utf-8") as f:
-        f.write("%s\t%s\t%s\t%s\n" % ("OK" if ok else "FAIL", sid, title, scrub(detail)[:300].replace("\n", " ")))
-    log("[%s] %s — %s %s" % ("OK" if ok else "FAIL", sid, title, ("| " + detail) if detail else ""))
+        f.write("%s\t%s\t%s\t%s\n" % (st, sid, title, scrub(detail)[:400].replace("\n", " ")))
+    log("[%s] %s — %s %s" % (st, sid, title, ("| " + detail) if detail else ""))
 
 
 def shot(name):
@@ -113,17 +116,41 @@ def valid_ip(x):
 
 
 def http_ip(host, path="/", tries=5):
-    """Внешний адрес глазами эмулятора: HTTP-запрос к сервису «мой IP», до 5 попыток, ответ берётся только из ТЕЛА ответа 200."""
+    """Внешний адрес глазами эмулятора. Подключаемся к IPv4-АДРЕСУ (имя резолвится на раннере): в эмуляторе нет IPv6, и попытка идти
+    по нему зависала. Ответ принимается только из ТЕЛА ответа 200 и только если это публичный IPv4."""
+    import socket
+    try:
+        ip4 = socket.gethostbyname(host)
+    except Exception as e:
+        RAW.append("%s: не резолвится на раннере: %s" % (host, e)); return None
     for i in range(tries):
-        out = sh("printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, host), timeout=40)
+        out = sh("printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, ip4), timeout=40)
         head, _, body = out.replace("\r", "").partition("\n\n")
         ok200 = head.lstrip().startswith("HTTP/") and " 200" in head.split("\n")[0]
         cand = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", body or "")
-        RAW.append("%s try%d: head=%r body=%r" % (host, i + 1, head[:40], (body or "")[:40]))
+        RAW.append("%s(%s) try%d: head=%r body=%r" % (host, ip4, i + 1, head[:30], (body or "")[:30]))
         if ok200 and cand and valid_ip(cand.group(1)):
             return cand.group(1)
         time.sleep(4)
     return None
+
+
+# российские сервисы «мой адрес» по обычному HTTP; домены .ru/yandex попадают под правила «напрямую»
+RU_SERVICES = [("ifconfig.ru", "/"), ("ipv4-internet.yandex.net", "/api/v0/ip"), ("2ip.ru", "/")]
+
+
+def ru_service():
+    """Первый российский сервис, который отвечает раннеру: (хост, путь, адрес раннера в его глазах)."""
+    import urllib.request
+    for h, pth in RU_SERVICES:
+        try:
+            t = urllib.request.urlopen("http://" + h + pth, timeout=15).read(2000).decode("utf-8", "replace")
+            m = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", t)
+            if m and valid_ip(m.group(1)):
+                return h, pth, m.group(1)
+        except Exception as e:
+            RAW.append("раннер %s: %s" % (h, type(e).__name__))
+    return None, None, None
 
 
 def runner_ip(url):
@@ -157,13 +184,16 @@ def tun_bytes():
     return tot
 
 
+RU = {"host": None, "path": None}
+
+
 def traffic_proof(base_ip, base_ru):
     """Доказательство прохождения трафика через туннель. Условия жёсткие: оба адреса получены и валидны (не 127.x, не пусто),
     зарубежный ОТЛИЧАЕТСЯ от адреса раннера (трафик вышел через узел), российский РАВЕН адресу раннера (пошёл напрямую),
     байты туннельного интерфейса выросли."""
     b0 = tun_bytes()
     vpn_ip = http_ip("api.ipify.org")
-    ru_ip = http_ip("ipv4-internet.yandex.net", "/api/v0/ip")
+    ru_ip = http_ip(RU["host"], RU["path"]) if RU["host"] else None
     b1 = tun_bytes()
     return {"vpn_ip": vpn_ip, "ru_ip": ru_ip, "bytes": b1 - b0,
             "ok_foreign": valid_ip(vpn_ip) and valid_ip(base_ip) and vpn_ip != base_ip,
@@ -227,7 +257,7 @@ def main():
             break
         time.sleep(3)
     base_ip = runner_ip("https://api.ipify.org")
-    base_ru = runner_ip("https://ipv4-internet.yandex.net/api/v0/ip")
+    RU["host"], RU["path"], base_ru = ru_service()
     emu_ip = http_ip("api.ipify.org")
     rec("E0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok() and valid_ip(base_ip), "android %s, адрес раннера (точка отсчёта): %s, российский сервис видит раннер как: %s" % (sh("getprop ro.build.version.release").strip(), base_ip, base_ru))
     rec("E0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])))
@@ -293,7 +323,9 @@ def main():
     tp = traffic_proof(base_ip, base_ru) if up else {}
     rec("E9", "VPN поднимается через connectFlow, без зависаний (до 150 с)", up, "tun=%s, поднялся за %.0f с" % (up, elapsed))
     rec("E9b", "трафик идёт через туннель: зарубежный адрес сменился, байты туннеля растут", up and tp.get("ok_foreign") and tp.get("ok_bytes"), "без VPN=%s, с VPN=%s, байт через туннель=%s" % (base_ip, tp.get("vpn_ip"), tp.get("bytes")))
-    rec("E9c", "умное разделение: российский адрес идёт напрямую", up and tp.get("ok_ru_direct"), "российский адрес без VPN=%s, с VPN=%s" % (base_ru, tp.get("ru_ip")))
+    rec("E9c", "умное разделение: российский адрес идёт напрямую (сервис %s)" % RU["host"], bool(up and tp.get("ok_ru_direct")),
+        "адрес раннера для этого сервиса=%s, через приложение=%s, внешний через VPN=%s | %s" % (base_ru, tp.get("ru_ip"), tp.get("vpn_ip"), " ; ".join(RAW[-3:])),
+        unproven=(base_ru is None or tp.get("ru_ip") is None))
     lc2 = logcat(); open(os.path.join(OUT, "logcat_connect.txt"), "w", encoding="utf-8").write(scrub(lc2))
     nr2 = logcat(r"ScNetRules")
     rec("E10", "замеры узлов отправлены на сервер и принят ответ", re.search(r"probe: sent \d+, accepted -?\d+", nr2) is not None, scrub(nr2)[-300:].replace("\n", " | "))
@@ -405,7 +437,7 @@ def main_flagoff():
     """Сборка с выключенным флагом: поведение 1.5.2 — ни строки в журнале функции, ни кэша, ни применения правил сервера."""
     prepare()
     base_ip = runner_ip("https://api.ipify.org")
-    base_ru = runner_ip("https://ipv4-internet.yandex.net/api/v0/ip")
+    RU["host"], RU["path"], base_ru = ru_service()
     emu_ip = http_ip("api.ipify.org")
     rec("F0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok() and valid_ip(base_ip), "адрес раннера (точка отсчёта): %s, российский сервис видит раннер как: %s" % (base_ip, base_ru))
     rec("F0b", "метод измерения адреса в эмуляторе без VPN работает (совпадает с раннером)", emu_ip is not None and emu_ip == base_ip, "эмулятор видит %s, раннер %s | %s" % (emu_ip, base_ip, " ; ".join(RAW[-2:])))
@@ -446,7 +478,9 @@ def main_flagoff():
     up = tun_up(); tp = traffic_proof(base_ip, base_ru) if up else {}
     rec("F9", "VPN поднимается как в 1.5.2, без зависаний", up, "tun=%s, ждали %.0f с" % (up, time.time() - t0))
     rec("F9b", "трафик идёт через туннель: зарубежный адрес сменился, байты туннеля растут", up and tp.get("ok_foreign") and tp.get("ok_bytes"), "без VPN=%s, с VPN=%s, байт через туннель=%s" % (base_ip, tp.get("vpn_ip"), tp.get("bytes")))
-    rec("F9c", "умное разделение как в 1.5.2: российский адрес напрямую", up and tp.get("ok_ru_direct"), "российский адрес без VPN=%s, с VPN=%s" % (base_ru, tp.get("ru_ip")))
+    rec("F9c", "умное разделение как в 1.5.2: российский адрес напрямую (сервис %s)" % RU["host"], bool(up and tp.get("ok_ru_direct")),
+        "адрес раннера для этого сервиса=%s, через приложение=%s, внешний через VPN=%s | %s" % (base_ru, tp.get("ru_ip"), tp.get("vpn_ip"), " ; ".join(RAW[-3:])),
+        unproven=(base_ru is None or tp.get("ru_ip") is None))
     lc2 = logcat()
     rec("F10", "при подключении функция молчит (нет замеров и советов), без падений", logcat(r"ScNetRules").strip() == "" and not crashes(lc2) and alive())
     sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)

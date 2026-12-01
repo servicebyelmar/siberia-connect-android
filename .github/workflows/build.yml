@@ -418,25 +418,9 @@ jobs:
 
       - name: E2E summary (annotations)
         if: always()
-        run: |
-          # результат каждой проверки — в аннотации запуска (читается без прав на журналы)
-          python3 - <<'PY'
-          import os
-          p = "e2e_out/results.txt"
-          if not os.path.exists(p):
-              print("::error title=e2e::results.txt не создан — сценарий не дошёл до первой проверки")
-          else:
-              ok, bad = [], []
-              for l in open(p, encoding="utf-8"):
-                  st, sid, title, det = (l.rstrip("\n").split("\t") + ["", "", "", ""])[:4]
-                  (ok if st == "OK" else bad).append((sid, title, det))
-              esc = lambda x: x.replace("%", "%25").replace("\r", " ").replace("\n", " ")
-              for sid, title, det in bad[:10]:
-                  print("::error title=E2E %s FAIL::%s | %s" % (sid, esc(title), esc(det)[:600]))
-              print("::notice title=E2E итог::пройдено %d, не пройдено %d. OK: %s" % (len(ok), len(bad), ", ".join(x[0] for x in ok)))
-              allres = ["%s\t%s\t%s | %s" % ("OK" if x in ok else "FAIL", x[0], x[1], x[2]) for x in sorted(ok + bad, key=lambda z: z[0])]
-              print("::notice title=E2E ВСЕ ЗНАЧЕНИЯ::" + "%0A".join(esc(l)[:700] for l in allres))
-          PY
+        env:
+          OUT: ${{ github.workspace }}/e2e_out
+        run: python3 e2e/summary.py E2E
 
       - name: Upload results
         if: always()
@@ -496,24 +480,9 @@ jobs:
 
       - name: E2E summary (annotations)
         if: always()
-        run: |
-          python3 - <<'PY'
-          import os
-          p = "e2e_out/results.txt"
-          if not os.path.exists(p):
-              print("::error title=e2e-flagoff::results.txt не создан")
-          else:
-              ok, bad = [], []
-              for l in open(p, encoding="utf-8"):
-                  st, sid, title, det = (l.rstrip("\n").split("\t") + ["", "", "", ""])[:4]
-                  (ok if st == "OK" else bad).append((sid, title, det))
-              esc = lambda x: x.replace("%", "%25").replace("\r", " ").replace("\n", " ")
-              for sid, title, det in bad[:10]:
-                  print("::error title=FLAGOFF %s FAIL::%s | %s" % (sid, esc(title), esc(det)[:600]))
-              print("::notice title=FLAGOFF итог::пройдено %d, не пройдено %d. OK: %s" % (len(ok), len(bad), ", ".join(x[0] for x in ok)))
-              allres = ["%s\t%s\t%s | %s" % ("OK" if x in ok else "FAIL", x[0], x[1], x[2]) for x in sorted(ok + bad, key=lambda z: z[0])]
-              print("::notice title=FLAGOFF ВСЕ ЗНАЧЕНИЯ::" + "%0A".join(esc(l)[:700] for l in allres))
-          PY
+        env:
+          OUT: ${{ github.workspace }}/e2e_out
+        run: python3 e2e/summary.py FLAGOFF
 
       - name: Upload results
         if: always()
