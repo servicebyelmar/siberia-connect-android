@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.handler.ScCommandAuth
 import com.v2ray.ang.R
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.core.LauncherManager
@@ -73,7 +74,7 @@ class WidgetProvider : AppWidgetProvider() {
             } else {
                 LauncherManager.startServiceFromToggle(context)
             }
-        } else if (AppConfig.BROADCAST_ACTION_ACTIVITY == intent.action) {
+        } else if (AppConfig.BROADCAST_ACTION_ACTIVITY == intent.action && ScCommandAuth.isAuthentic(intent)) {
             AppWidgetManager.getInstance(context)?.let { manager ->
                 when (intent.getIntExtra("key", 0)) {
                     AppConfig.MSG_STATE_RUNNING, AppConfig.MSG_STATE_START_SUCCESS -> {

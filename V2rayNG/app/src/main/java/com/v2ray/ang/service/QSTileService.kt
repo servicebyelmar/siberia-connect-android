@@ -9,6 +9,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.handler.ScCommandAuth
 import com.v2ray.ang.R
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.core.LauncherManager
@@ -95,6 +96,7 @@ class QSTileService : TileService() {
     private class ReceiveMessageHandler(context: QSTileService) : BroadcastReceiver() {
         var mReference: SoftReference<QSTileService> = SoftReference(context)
         override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (!ScCommandAuth.isAuthentic(intent)) return      // SECURITY: подделка состояния плитки (см. ScCommandAuth)
             val context = mReference.get()
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_STATE_RUNNING -> {

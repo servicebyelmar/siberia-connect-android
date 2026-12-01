@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.SubscriptionUpdateMessage
+import com.v2ray.ang.handler.ScCommandAuth
 import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.service.CoreTestService
 import com.v2ray.ang.service.SubscriptionUpdateService
@@ -162,8 +163,9 @@ object MessageHelper {
 
     private fun messageIntent(action: String, what: Int, content: Serializable): Intent =
         Intent(action).apply {
-            `package` = AppConfig.ANG_PACKAGE
+            `package` = AppConfig.ANG_PACKAGE      // адресная рассылка только внутри приложения: секрет наружу не уходит
             putExtra("key", what)
             putExtra("content", content)
+            ScCommandAuth.stamp(this)              // подлинность команды (см. ScCommandAuth)
         }
 }

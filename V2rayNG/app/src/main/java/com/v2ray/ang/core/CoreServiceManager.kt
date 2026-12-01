@@ -22,6 +22,9 @@ import com.v2ray.ang.extension.delay
 import com.v2ray.ang.extension.isNotNullEmpty
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
+import com.v2ray.ang.handler.CommandAuth
+import com.v2ray.ang.handler.ScCommandAuth
+import com.v2ray.ang.handler.ScServiceCommands
 import com.v2ray.ang.handler.ScStopMarksHolder
 import com.v2ray.ang.handler.ScWatchdog
 import com.v2ray.ang.handler.SettingsManager
@@ -464,8 +467,12 @@ object CoreServiceManager {
          */
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val serviceControl = serviceControl?.get() ?: return
-            // единая точка всех путей остановки (кнопка, ярлык, плитка, виджет, Tasker, «Стоп»/«Перезапуск» в уведомлении): намеренная остановка — не сбой VPN
-            intent?.getIntExtra("key", 0)?.let { ScStopMarksHolder.marks.onServiceCommand(it) }
+            // SECURITY: приёмник на Android 13+ экспортируется — команды без секрета приложения отбрасываются (см. ScCommandAuth)
+            // единая точка всех путей остановки (кнопка, ярлык, плитка, виджет, «Стоп»/«Перезапуск» в уведомлении): подлинность, затем метка «намеренная остановка — не сбой VPN»
+            if (!ScServiceCommands.accept(intent?.getStringExtra(CommandAuth.EXTRA), intent?.getIntExtra("key", 0), ScCommandAuth.auth, ScStopMarksHolder.marks)) {
+                LogUtil.w(AppConfig.TAG, "CoreServiceManager: команда без подтверждения отброшена")
+                return
+            }
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
                     if (isRunning()) {

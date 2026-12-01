@@ -8,6 +8,7 @@ import androidx.work.WorkManager
 import com.v2ray.ang.AppConfig.ANG_PACKAGE
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.ScCommandAuth
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.ui.compose.ThemeManager
 
@@ -36,6 +37,7 @@ class AngApplication : Application() {
         super.onCreate()
 
         MmkvManager.initialize(this)
+        ScCommandAuth.init(this)      // секрет команд существует до первой команды в каждом процессе (UI и :daemon)
 
         AppLocaleManager.initialize(this)
 

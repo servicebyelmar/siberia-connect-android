@@ -50,6 +50,7 @@ import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.ScCommandAuth
 import com.v2ray.ang.handler.ScLock
 import com.v2ray.ang.handler.ScNetRules
 import com.v2ray.ang.handler.ScNodeMemory
@@ -289,6 +290,7 @@ class ScActivity : ComponentActivity() {
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val i = intent ?: return
+            if (!ScCommandAuth.isAuthentic(i)) return      // SECURITY: подделанное состояние от постороннего приложения (см. ScCommandAuth)
             when (i.getIntExtra("key", 0)) {
                 AppConfig.MSG_STATE_RUNNING, AppConfig.MSG_STATE_START_SUCCESS -> {
                     running = true
