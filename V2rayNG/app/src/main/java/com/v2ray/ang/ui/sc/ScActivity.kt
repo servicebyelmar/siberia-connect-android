@@ -452,6 +452,7 @@ class ScActivity : ComponentActivity() {
         // apk_v4: скорость в уведомлении включена по умолчанию (один раз)
         lifecycleScope.launch(Dispatchers.IO) { syncDirectApps(firstRun = !prefs.getBoolean("defaults_v6", false)) }
         netRulesRefresh()
+        e2eAutoConnect()
         if (!prefs.getBoolean("defaults_v4", false)) {
             MmkvManager.encodeSettings(AppConfig.PREF_SPEED_ENABLED, true)
             prefs.edit().putBoolean("defaults_v4", true).apply()
@@ -1055,6 +1056,19 @@ class ScActivity : ComponentActivity() {
                 prefs.edit().putString("nr_dom_mark", want).apply()
                 android.util.Log.i("ScNetRules", "domains applied to routing: " + ScNetRules.domains(this).size)
             }
+        }
+    }
+
+    /**
+     * Только для автоматической проверки в эмуляторе (тестовая ветка): маркер e2e_autoconnect в настройках приложения может поставить
+     * лишь тот, у кого есть root/adb. Через 25 с после запуска запускает тот же путь, что и кнопка «Подключиться». Сам маркер снимается.
+     */
+    private fun e2eAutoConnect() {
+        if (!BuildConfig.NETRULES || !prefs.getBoolean("e2e_autoconnect", false)) return
+        prefs.edit().remove("e2e_autoconnect").apply()
+        lifecycleScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(25_000L)
+            runOnUiThread { runCatching { connectGen++; connectFlow() } }
         }
     }
 

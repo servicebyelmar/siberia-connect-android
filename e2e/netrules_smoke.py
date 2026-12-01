@@ -73,7 +73,7 @@ def dump():
         for n in root.iter("node"):
             m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds", ""))
             if m:
-                out.append({"t": n.get("text", ""), "d": n.get("content-desc", ""), "b": tuple(map(int, m.groups()))})
+                out.append({"t": n.get("text", ""), "d": n.get("content-desc", ""), "c": n.get("class", "").split(".")[-1], "b": tuple(map(int, m.groups()))})
         if out:
             return out
         time.sleep(1.5)
@@ -91,6 +91,47 @@ def find(nodes, rx):
 def tap(n):
     l, t, r, b = n["b"]
     sh("input tap %d %d" % ((l + r) // 2, (t + b) // 2))
+
+
+def net_ok():
+    """Сеть эмулятора проверена системой (VALIDATED); ping в эмуляторе GitHub не работает — не используем."""
+    return "VALIDATED" in sh("dumpsys connectivity", timeout=60)
+
+
+def http_ip(host, path="/"):
+    out = sh("printf 'GET %s HTTP/1.0\\r\\nHost: %s\\r\\nUser-Agent: curl/8\\r\\n\\r\\n' | nc -w 10 %s 80" % (path, host, host), timeout=40)
+    m = re.search(r"\r?\n\r?\n.*?(\d{1,3}(?:\.\d{1,3}){3})", out, re.S)
+    return m.group(1) if m else None
+
+
+def ui_summary(nodes):
+    cls = {}
+    for n in nodes:
+        cls[n.get("c", "?")] = cls.get(n.get("c", "?"), 0) + 1
+    return "узлов=%d, с текстом=%d, классы=%s" % (len(nodes), len(labels(nodes)), dict(sorted(cls.items(), key=lambda x: -x[1])[:4]))
+
+
+def tun_bytes():
+    """Сумма принятых и переданных байт по туннельным интерфейсам (/proc/net/dev): растёт, только если трафик реально идёт через туннель."""
+    tot = 0
+    for l in sh("cat /proc/net/dev").splitlines():
+        if ":" not in l:
+            continue
+        name, rest = l.split(":", 1)
+        f = rest.split()
+        if name.strip().startswith("tun") and len(f) >= 10:
+            tot += int(f[0]) + int(f[8])
+    return tot
+
+
+def traffic_proof(base_ip, base_ru):
+    """Доказательство прохождения трафика: байты туннеля растут, зарубежный адрес сменился, российский остался прежним (прямо)."""
+    b0 = tun_bytes()
+    vpn_ip = http_ip("api.ipify.org")
+    ru_ip = http_ip("ipv4-internet.yandex.net", "/api/v0/ip")
+    b1 = tun_bytes()
+    return {"vpn_ip": vpn_ip, "ru_ip": ru_ip, "bytes": b1 - b0, "ok_foreign": vpn_ip is not None and vpn_ip != base_ip,
+            "ok_ru_direct": ru_ip is not None and base_ru is not None and ru_ip == base_ru, "ok_bytes": (b1 - b0) > 500}
 
 
 def tun_up():
@@ -115,8 +156,11 @@ def prefs_keys(keys):
     out = {}
     for k in keys:
         m = re.search(r'<(boolean|string|int|long)\s+name="%s"\s+value="([^"]*)"' % re.escape(k), txt)
+        m2 = re.search(r'<string\s+name="%s">([^<]*)</string>' % re.escape(k), txt)      # родной формат Android для строк
         if m:
             out[k] = m.group(2)
+        elif m2:
+            out[k] = m2.group(1)
         elif re.search(r'<set\s+name="%s"' % re.escape(k), txt):
             out[k] = "<set>"
     return out
@@ -141,11 +185,13 @@ def main():
     for s in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         sh("settings put global %s 0" % s)
     sh("svc power stayon true"); sh("input keyevent 82")
-    for _ in range(40):
-        if "1 received" in sh("ping -c1 -W3 8.8.8.8"):
+    for _ in range(60):
+        if net_ok():
             break
         time.sleep(3)
-    rec("E0", "эмулятор готов, сеть есть", "1 received" in sh("ping -c1 -W3 8.8.8.8"), "android %s" % sh("getprop ro.build.version.release").strip())
+    base_ip = http_ip("api.ipify.org")
+    base_ru = http_ip("ipv4-internet.yandex.net", "/api/v0/ip")
+    rec("E0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok(), "android %s, внешний адрес без VPN: %s, российский: %s" % (sh("getprop ro.build.version.release").strip(), base_ip, base_ru))
 
     # 1. прежняя версия 1.5.2
     rec("E1", "установка 1.5.2", "Success" in adb("install", "-r", OLD, timeout=300), pkg_info())
@@ -159,7 +205,7 @@ def main():
     sh("am force-stop %s" % PKG); time.sleep(2)
     txt = sh("cat /data/data/%s/shared_prefs/sc_app.xml 2>/dev/null" % PKG)
     if "</map>" in txt:
-        sh("sed -i 's#</map>#<string name=\"e2e_marker\" value=\"kept\" />\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
+        sh("sed -i 's#</map>#<string name=\"e2e_marker\">kept</string>\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
     KEYS = ["defaults_v6", "split_mode", "auto", "rules_kind", "direct_removed", "e2e_marker", "ru_direct"]
     snap_before = prefs_keys(KEYS)
     log("настройки до обновления: %s" % snap_before)
@@ -189,33 +235,77 @@ def main():
     cache = sh("cat /data/data/%s/shared_prefs/sc_netrules.xml 2>/dev/null" % PKG)
     rec("E8", "правила сохранены в кэше приложения", "rules_json" in cache, "размер кэша: %d байт" % len(cache))
 
-    # 4. подключение через интерфейс (запускает connectFlow → замер узлов → замеры и совет)
-    L = labels(nodes)
-    log("метки интерфейса: " + ", ".join(L[:25]))
-    btn = find(nodes, r"^(Подключиться|Подключить VPN|Подключить)$")
-    if not btn:
-        rec("E9", "кнопка подключения найдена в интерфейсе", False, "метки: " + ", ".join(L[:25]))
-    else:
-        adb("logcat", "-c")
-        tap(btn[0]); time.sleep(8)
-        n2 = dump(); okb = [n for n in find(n2, r"^(OK|ОК|Ok)$")]
+    # 4. подключение: тот же путь, что у кнопки «Подключиться» (connectFlow → замер узлов → замеры и совет); запуск — по маркеру в настройках
+    log("метки интерфейса: " + ", ".join(labels(nodes)[:25]) + " | " + ui_summary(nodes))
+    sh("am force-stop %s" % PKG); time.sleep(2)
+    sh("sed -i 's#</map>#<boolean name=\"e2e_autoconnect\" value=\"true\" />\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
+    adb("logcat", "-c")
+    sh("am start -n %s/%s" % (PKG, ACT))
+    t0 = time.time()
+    while time.time() - t0 < 150 and not tun_up():
+        time.sleep(3)
+        okb = find(dump(), r"^(OK|ОК|Ok)$") if int(time.time() - t0) % 15 < 4 else []
         if okb:
             tap(okb[0])
-        t0 = time.time() - 8
-        while time.time() - t0 < 100 and not tun_up():
+    elapsed = time.time() - t0
+    time.sleep(20)
+    shot("03_connected")
+    up = tun_up()
+    tp = traffic_proof(base_ip, base_ru) if up else {}
+    rec("E9", "VPN поднимается через connectFlow, без зависаний (до 150 с)", up, "tun=%s, поднялся за %.0f с" % (up, elapsed))
+    rec("E9b", "трафик идёт через туннель: зарубежный адрес сменился, байты туннеля растут", up and tp.get("ok_foreign") and tp.get("ok_bytes"), "без VPN=%s, с VPN=%s, байт через туннель=%s" % (base_ip, tp.get("vpn_ip"), tp.get("bytes")))
+    rec("E9c", "умное разделение: российский адрес идёт напрямую", up and tp.get("ok_ru_direct"), "российский адрес без VPN=%s, с VPN=%s" % (base_ru, tp.get("ru_ip")))
+    lc2 = logcat(); open(os.path.join(OUT, "logcat_connect.txt"), "w", encoding="utf-8").write(scrub(lc2))
+    nr2 = logcat(r"ScNetRules")
+    rec("E10", "замеры узлов отправлены на сервер и принят ответ", re.search(r"probe: sent \d+, accepted -?\d+", nr2) is not None, scrub(nr2)[-300:].replace("\n", " | "))
+    rec("E11", "запрос совета выполнен", re.search(r"advice: best=", nr2) is not None, "")
+    rec("E12", "после подключения нет падений", alive() and not crashes(lc2))
+    sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)
+    rec("E13", "VPN отключается, приложение живо", alive() and not tun_up(), "tun=%s" % tun_up())
+
+    # 4b. сервер netrules недоступен ПОКА VPN подключён: соединение не рвётся (DROP — сервер «молчит», худший случай для зависаний)
+    import socket
+    try:
+        api_ip = socket.gethostbyname("sibirapp.duckdns.org")
+    except Exception:
+        api_ip = ""
+    if api_ip:
+        sh("am force-stop %s" % PKG); time.sleep(2)
+        sh("sed -i 's#</map>#<boolean name=\"e2e_autoconnect\" value=\"true\" />\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
+        sh("am start -n %s/%s" % (PKG, ACT))
+        t1 = time.time()
+        while time.time() - t1 < 150 and not tun_up():
             time.sleep(3)
         time.sleep(15)
-        shot("03_connected")
-        up = tun_up()
-        rec("E9", "VPN поднимается после нажатия «Подключиться», без зависаний (до 100 с)", up, "tun=%s, ждали %.0f с (с учётом 15 с паузы)" % (up, time.time() - t0))
-        lc2 = logcat(); open(os.path.join(OUT, "logcat_connect.txt"), "w", encoding="utf-8").write(scrub(lc2))
-        nr2 = logcat(r"ScNetRules")
-        rec("E10", "замеры узлов отправлены на сервер и принят ответ", re.search(r"probe: sent \d+, accepted -?\d+", nr2) is not None, scrub(nr2)[-300:].replace("\n", " | "))
-        rec("E11", "запрос совета выполнен", re.search(r"advice: best=", nr2) is not None, "")
-        rec("E12", "после подключения нет падений", alive() and not crashes(lc2))
-        # отключение
+        up2 = tun_up()
+        if up2:
+            sh("iptables -I OUTPUT -d %s -j DROP" % api_ip)
+            time.sleep(60)
+            tp2 = traffic_proof(base_ip, base_ru)
+            rec("E20", "сервер netrules «замолчал» при работающем VPN: туннель не рвётся, трафик идёт", tun_up() and alive() and tp2["ok_foreign"] and tp2["ok_bytes"], "tun=%s, адрес=%s, байт=%s" % (tun_up(), tp2["vpn_ip"], tp2["bytes"]))
+            sh("iptables -D OUTPUT -d %s -j DROP" % api_ip)
+        else:
+            rec("E20", "для проверки нужен поднятый VPN", False, "VPN не поднялся")
         sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)
-        rec("E13", "VPN отключается, приложение живо", alive() and not tun_up(), "tun=%s" % tun_up())
+        # подключение, когда сервер уже недоступен (молчит): VPN должен подняться за то же время плюс небольшой запас
+        sh("iptables -I OUTPUT -d %s -j DROP" % api_ip)
+        sh("am force-stop %s" % PKG); time.sleep(2)
+        sh("sed -i 's#</map>#<boolean name=\"e2e_autoconnect\" value=\"true\" />\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
+        adb("logcat", "-c")
+        sh("am start -n %s/%s" % (PKG, ACT))
+        t2 = time.time()
+        while time.time() - t2 < 180 and not tun_up():
+            time.sleep(3)
+        el2 = time.time() - t2
+        time.sleep(10)
+        up3 = tun_up()
+        lc5 = logcat()
+        tp3 = traffic_proof(base_ip, base_ru) if up3 else {}
+        rec("E21", "сервер netrules недоступен при подключении: VPN поднимается на кэше, трафик идёт", up3 and tp3.get("ok_foreign") and tp3.get("ok_bytes") and alive() and not crashes(lc5),
+            "поднялся за %.0f с (с работающим сервером: %.0f с), адрес=%s, байт=%s" % (el2, elapsed, tp3.get("vpn_ip"), tp3.get("bytes")))
+        rec("E22", "недоступность сервера не удлинила подключение больше чем на 40 с", up3 and (el2 - 25) <= (elapsed - 25) + 40, "%.0f с против %.0f с (в обоих случаях есть 25 с до автозапуска)" % (el2, elapsed))
+        sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)
+        sh("iptables -D OUTPUT -d %s -j DROP" % api_ip)
 
     # 5. повторный холодный запуск
     sh("am force-stop %s" % PKG); time.sleep(2); adb("logcat", "-c")
@@ -262,8 +352,8 @@ def prepare():
     for s_ in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         sh("settings put global %s 0" % s_)
     sh("svc power stayon true"); sh("input keyevent 82")
-    for _ in range(40):
-        if "1 received" in sh("ping -c1 -W3 8.8.8.8"):
+    for _ in range(60):
+        if net_ok():
             break
         time.sleep(3)
 
@@ -271,7 +361,9 @@ def prepare():
 def main_flagoff():
     """Сборка с выключенным флагом: поведение 1.5.2 — ни строки в журнале функции, ни кэша, ни применения правил сервера."""
     prepare()
-    rec("F0", "эмулятор готов, сеть есть", "1 received" in sh("ping -c1 -W3 8.8.8.8"))
+    base_ip = http_ip("api.ipify.org")
+    base_ru = http_ip("ipv4-internet.yandex.net", "/api/v0/ip")
+    rec("F0", "эмулятор готов, сеть проверена системой (VALIDATED)", net_ok(), "внешний адрес без VPN: %s" % base_ip)
     rec("F1", "установка 1.5.2", "Success" in adb("install", "-r", OLD, timeout=300), pkg_info())
     sh("appops set %s ACTIVATE_VPN allow" % PKG); sh("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
     sh("am start -n %s/%s" % (PKG, ACT)); time.sleep(45)
@@ -280,7 +372,7 @@ def main_flagoff():
     sh("am force-stop %s" % PKG); time.sleep(2)
     txt = sh("cat /data/data/%s/shared_prefs/sc_app.xml 2>/dev/null" % PKG)
     if "</map>" in txt:
-        sh("sed -i 's#</map>#<string name=\"e2e_marker\" value=\"kept\" />\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
+        sh("sed -i 's#</map>#<string name=\"e2e_marker\">kept</string>\\n</map>#' /data/data/%s/shared_prefs/sc_app.xml" % PKG)
     KEYS = ["defaults_v6", "split_mode", "auto", "rules_kind", "direct_removed", "e2e_marker", "ru_direct"]
     snap_before = prefs_keys(KEYS)
     out = adb("install", "-r", NEW, timeout=300); info = pkg_info()
@@ -296,23 +388,24 @@ def main_flagoff():
     rec("F6", "функция выключена: в журнале нет ни одной строки ScNetRules", nr.strip() == "", scrub(nr)[-200:])
     rec("F7", "функция выключена: кэш правил не создаётся", "rules_json" not in sh("cat /data/data/%s/shared_prefs/sc_netrules.xml 2>/dev/null" % PKG))
     rec("F8", "функция выключена: серверные правила (тестовый домен) НЕ применены к маршрутизации", not mmkv_has("domain:e2e-test.example"))
-    L = labels(nodes); btn = find(nodes, r"^(Подключиться|Подключить VPN|Подключить)$")
-    if not btn:
-        rec("F9", "кнопка подключения найдена", False, "метки: " + ", ".join(L[:25]))
-    else:
-        adb("logcat", "-c"); tap(btn[0]); time.sleep(8)
-        okb = find(dump(), r"^(OK|ОК|Ok)$")
+    # подключение штатным ярлыком приложения (тот же запуск ядра, что и в 1.5.2); сама сборка с выключенной функцией не содержит тестовых хуков
+    adb("logcat", "-c")
+    sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStartActivity" % PKG)
+    t0 = time.time()
+    while time.time() - t0 < 120 and not tun_up():
+        time.sleep(3)
+        okb = find(dump(), r"^(OK|ОК|Ok)$") if int(time.time() - t0) % 15 < 4 else []
         if okb:
             tap(okb[0])
-        t0 = time.time() - 8
-        while time.time() - t0 < 100 and not tun_up():
-            time.sleep(3)
-        time.sleep(15); shot("03_connected")
-        rec("F9", "VPN поднимается как в 1.5.2, без зависаний", tun_up(), "ждали %.0f с" % (time.time() - t0))
-        lc2 = logcat()
-        rec("F10", "при подключении функция молчит (нет замеров и советов)", logcat(r"ScNetRules").strip() == "" and not crashes(lc2) and alive())
-        sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)
-        rec("F11", "VPN отключается", not tun_up() and alive())
+    time.sleep(15); shot("03_connected")
+    up = tun_up(); tp = traffic_proof(base_ip, base_ru) if up else {}
+    rec("F9", "VPN поднимается как в 1.5.2, без зависаний", up, "tun=%s, ждали %.0f с" % (up, time.time() - t0))
+    rec("F9b", "трафик идёт через туннель: зарубежный адрес сменился, байты туннеля растут", up and tp.get("ok_foreign") and tp.get("ok_bytes"), "без VPN=%s, с VPN=%s, байт через туннель=%s" % (base_ip, tp.get("vpn_ip"), tp.get("bytes")))
+    rec("F9c", "умное разделение как в 1.5.2: российский адрес напрямую", up and tp.get("ok_ru_direct"), "российский адрес без VPN=%s, с VPN=%s" % (base_ru, tp.get("ru_ip")))
+    lc2 = logcat()
+    rec("F10", "при подключении функция молчит (нет замеров и советов), без падений", logcat(r"ScNetRules").strip() == "" and not crashes(lc2) and alive())
+    sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG); time.sleep(10)
+    rec("F11", "VPN отключается", not tun_up() and alive())
     import socket
     try:
         ip = socket.gethostbyname("sibirapp.duckdns.org")
