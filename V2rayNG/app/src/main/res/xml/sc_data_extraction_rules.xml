@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ (dataExtractionRules): облачная копия и перенос между устройствами без секретов и данных VPN-ядра -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="mmkv" />
+        <exclude domain="file" path="sc_cmd_auth.lock" />
+        <exclude domain="sharedpref" path="sc_secure.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="mmkv" />
+        <exclude domain="file" path="sc_cmd_auth.lock" />
+        <exclude domain="sharedpref" path="sc_secure.xml" />
+    </device-transfer>
+</data-extraction-rules>

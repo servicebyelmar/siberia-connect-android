@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 6–11 (fullBackupContent): секреты и данные VPN-ядра в резервную копию НЕ попадают -->
+<full-backup-content>
+    <exclude domain="file" path="mmkv" />                         <!-- серверы/ключи подключения, настройки, секрет команд -->
+    <exclude domain="file" path="sc_cmd_auth.lock" />
+    <exclude domain="sharedpref" path="sc_secure.xml" />          <!-- зашифрованные токен/ключ (на другом устройстве всё равно не расшифруются) -->
+</full-backup-content>
