@@ -1,5 +1,6 @@
 package com.v2ray.ang.handler
 
+import com.v2ray.ang.AppConfig
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -129,5 +130,116 @@ class ScStopMarksTest {
         assertEquals(600.0, ScTelemetryGate.DEDUP_SECONDS)
         assertFalse(ScTelemetryGate.decide(reason, true, Double.POSITIVE_INFINITY, 29.9, Double.POSITIVE_INFINITY) == null)
         assertTrue(ScTelemetryGate.decide(reason, true, Double.POSITIVE_INFINITY, 30.0, Double.POSITIVE_INFINITY) == null)
+    }
+
+    // ─────────── пути отключения: каждый приходит в службу одной и той же командой ───────────
+    // Все эти компоненты в боевом коде шлют MSG_STATE_STOP (LauncherManager.stopService → MessageHelper.sendMsg2Service либо PendingIntent уведомления)
+    // в единый приёмник CoreServiceManager.onReceive, который вызывает onServiceCommand в процессе :daemon.
+    private enum class StopPath(val label: String, val inDaemon: Boolean) {
+        IN_APP_BUTTON("кнопка в приложении (UI)", false),
+        SHORTCUT_STOP("ярлык «Стоп» ScStopActivity", true),
+        SHORTCUT_SWITCH("ярлык «Переключить» ScSwitchActivity", true),
+        QS_TILE("плитка быстрых настроек QSTileService", true),
+        WIDGET("виджет WidgetProvider", true),
+        TASKER("Tasker TaskerReceiver", true),
+        NOTIFICATION_STOP("кнопка «Стоп» в уведомлении", true),
+    }
+
+    /** Что делает легаси-код 1.5.2: метка ставится только в памяти того процесса, где вызван noteUserStop (кроме уведомления — там не ставится нигде). */
+    private fun stopLegacy(path: StopPath, ui: ScStopMarks, daemon: ScStopMarks) {
+        when (path) {
+            StopPath.NOTIFICATION_STOP -> Unit
+            StopPath.IN_APP_BUTTON -> ui.noteUserStop()
+            else -> daemon.noteUserStop()
+        }
+    }
+
+    private fun stopFixed(path: StopPath, ui: ScStopMarks, daemon: ScStopMarks) {
+        if (path == StopPath.IN_APP_BUTTON) ui.noteUserStop()      // как и раньше в UI-процессе
+        daemon.onServiceCommand(AppConfig.MSG_STATE_STOP)           // единая точка: приёмник службы
+    }
+
+    @Test
+    fun on_everyStopPath_isSuppressedInUi() {
+        for (path in StopPath.values()) {
+            val c = Clock(); val (ui, daemon) = twoProcesses(c, shared = true)
+            stopFixed(path, ui, daemon); c.now += 7_000
+            assertEquals("user_disconnect", decide(ui), "путь: ${path.label}")
+        }
+    }
+
+    @Test
+    fun off_legacy_everyDaemonPathCreatesFalseIncident_onlyInAppButtonWorked() {
+        for (path in StopPath.values()) {
+            val c = Clock(); val (ui, daemon) = twoProcesses(c, shared = false)
+            stopLegacy(path, ui, daemon); c.now += 7_000
+            val expected = if (path == StopPath.IN_APP_BUTTON) "user_disconnect" else null      // null = ложный инцидент уходит
+            assertEquals(expected, decide(ui), "путь (1.5.2): ${path.label}")
+        }
+    }
+
+    @Test
+    fun on_restartFromNotification_suppressesSessionDropOnly() {
+        val c = Clock(); val (ui, daemon) = twoProcesses(c, shared = true)
+        daemon.onServiceCommand(AppConfig.MSG_STATE_RESTART); c.now += 3_000
+        assertEquals("user_disconnect", decide(ui))
+        assertNull(ScTelemetryGate.decide(ScTelemetryGate.NO_TRAFFIC, true, ui.secSinceWake(), ui.secSinceStop(false), Double.POSITIVE_INFINITY))
+    }
+
+    // ─────────── настоящие аварии НЕ должны подавляться ───────────
+
+    @Test
+    fun on_serviceDiedWithoutCommand_isReported() {
+        val c = Clock(); val (ui, _) = twoProcesses(c, shared = true)
+        // служба убита системой/упала/отозвано разрешение VPN: команды STOP не было, меток нет
+        assertNull(decide(ui))
+    }
+
+    @Test
+    fun on_unrelatedServiceCommands_neverMarkAStop() {
+        val others = listOf(AppConfig.MSG_REGISTER_CLIENT, AppConfig.MSG_UNREGISTER_CLIENT, AppConfig.MSG_STATE_START, AppConfig.MSG_STATE_RUNNING,
+            AppConfig.MSG_STATE_NOT_RUNNING, AppConfig.MSG_STATE_START_SUCCESS, AppConfig.MSG_STATE_START_FAILURE, AppConfig.MSG_STATE_STOP_SUCCESS,
+            AppConfig.MSG_MEASURE_DELAY, AppConfig.MSG_SUB_UPDATE_START, 0, -1, 9999)
+        for (cmd in others) {
+            val c = Clock(); val (ui, daemon) = twoProcesses(c, shared = true)
+            daemon.onServiceCommand(cmd); c.now += 3_000
+            assertNull(decide(ui), "команда $cmd не должна глушить отчёт")
+        }
+    }
+
+    @Test
+    fun on_crashAfterQuietWindow_isReported_evenIfUserStoppedEarlier() {
+        val c = Clock(); val (ui, daemon) = twoProcesses(c, shared = true)
+        daemon.onServiceCommand(AppConfig.MSG_STATE_STOP); c.now += 40_000      // пользователь остановил, снова включил, через 40 с настоящий обрыв
+        assertNull(decide(ui))
+    }
+
+    @Test
+    fun on_documentedTradeoff_dropWithin30sOfAStopIsHidden_sameAs152() {
+        val c = Clock(); val (ui, daemon) = twoProcesses(c, shared = true)
+        daemon.onServiceCommand(AppConfig.MSG_STATE_STOP); c.now += 10_000      // обрыв ровно в 10 с после остановки: неотличим от остановки — как и в 1.5.2
+        assertEquals("user_disconnect", decide(ui))
+    }
+
+    @Test
+    fun on_realDropIsNotHiddenByAnOtherUsersStopFromTheOtherReasonFamily() {
+        val c = Clock(); val (ui, daemon) = twoProcesses(c, shared = true)
+        daemon.onServiceCommand(AppConfig.MSG_STATE_RESTART); c.now += 3_000
+        // перезапуск глушит «обрыв сессии», но отказ подключения (NO_TRAFFIC/TUNNEL_TIMEOUT) после перезапуска остаётся видимым
+        for (r in listOf(ScTelemetryGate.NO_TRAFFIC, ScTelemetryGate.TUNNEL_TIMEOUT)) {
+            assertNull(ScTelemetryGate.decide(r, true, ui.secSinceWake(), ui.secSinceStop(false), Double.POSITIVE_INFINITY), r)
+        }
+    }
+
+    @Test
+    fun on_concurrentWritersAndReader_neverThrow_andEndWithTheLatestMark() {
+        val common = Shared(); val c = Clock()
+        val a = ScStopMarks(CombinedMarkStore(MemoryMarkStore(), common), c::read)
+        val b = ScStopMarks(CombinedMarkStore(MemoryMarkStore(), common), c::read)
+        val errors = java.util.concurrent.atomic.AtomicInteger()
+        val threads = (1..8).map { i -> Thread { repeat(500) { runCatching { if (i % 2 == 0) a.onServiceCommand(AppConfig.MSG_STATE_STOP) else b.secSinceStop(true) }.onFailure { errors.incrementAndGet() } } } }
+        threads.forEach { it.start() }; threads.forEach { it.join() }
+        assertEquals(0, errors.get())
+        assertEquals(0.0, b.secSinceStop(false))
     }
 }

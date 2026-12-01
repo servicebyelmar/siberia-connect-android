@@ -1,6 +1,7 @@
 package com.v2ray.ang.handler
 
 import com.tencent.mmkv.MMKV
+import com.v2ray.ang.AppConfig
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -51,6 +52,17 @@ class ScStopMarks(private val store: MarkStore, private val clock: () -> Long = 
         const val K_RESTART = "restart"
         /** Метка может опережать наши часы на миллисекунды между процессами; больше — не доверяем. */
         const val FUTURE_TOLERANCE_MS = 2_000L
+    }
+
+    /**
+     * Команда, пришедшая в службу (процесс :daemon). Намеренными считаются только остановка и перезапуск; остальные команды и все «не по команде»
+     * остановки (падение службы, убийство процесса системой, отзыв разрешения VPN) метку НЕ ставят — такие обрывы по-прежнему попадут в отчёт.
+     */
+    fun onServiceCommand(command: Int) {
+        when (command) {
+            AppConfig.MSG_STATE_STOP -> noteUserStop()
+            AppConfig.MSG_STATE_RESTART -> noteAppRestart()
+        }
     }
 
     fun noteWake() = put(K_WAKE)

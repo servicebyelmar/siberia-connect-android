@@ -464,6 +464,8 @@ object CoreServiceManager {
          */
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val serviceControl = serviceControl?.get() ?: return
+            // единая точка всех путей остановки (кнопка, ярлык, плитка, виджет, Tasker, «Стоп»/«Перезапуск» в уведомлении): намеренная остановка — не сбой VPN
+            intent?.getIntExtra("key", 0)?.let { ScStopMarksHolder.marks.onServiceCommand(it) }
             when (intent?.getIntExtra("key", 0)) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
                     if (isRunning()) {
@@ -483,8 +485,6 @@ object CoreServiceManager {
 
                 AppConfig.MSG_STATE_STOP -> {
                     LogUtil.i(AppConfig.TAG, "StartCore-Manager: Stop service")
-                    // команда остановки: единая точка всех путей (кнопка, ярлык, плитка, виджет, «Стоп» в уведомлении) — это не сбой VPN
-                    ScStopMarksHolder.marks.noteUserStop()
                     serviceControl.stopService()
                 }
 
@@ -493,7 +493,6 @@ object CoreServiceManager {
                     // The UI and daemon run in separate processes, so acknowledge the active
                     // daemon before stopping it instead of relying on possibly stale UI state.
                     if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
-                    ScStopMarksHolder.marks.noteAppRestart()      // перезапуск по команде — не «обрыв сессии»
 
                     val pendingResult = goAsync()
                     CoroutineScope(Dispatchers.Default).launch {
