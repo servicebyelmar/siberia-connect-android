@@ -161,7 +161,8 @@ class ScWebSecurityTest {
         val paths = listOf("", "/", "/app/?native=1", "/a b", "/%2f", "?x=https://sibirapp.duckdns.org/", "#@evil.com", "/\\u0000")
         var trustedCount = 0; var differ = 0
         repeat(20000) {
-            val url = schemes[rnd.nextInt(schemes.size)] + (if (rnd.nextInt(12) == 0) ":" else "://") + users[rnd.nextInt(users.size)] + hosts[rnd.nextInt(hosts.size)] + ports[rnd.nextInt(ports.size)] + paths[rnd.nextInt(paths.size)]
+            fun <T> pick(l: List<T>, bias: Boolean) = if (bias && rnd.nextInt(2) == 0) l[0] else l[rnd.nextInt(l.size)]     // первый элемент — «нормальный»; даём ему вес 50 %
+            val url = pick(schemes, true) + (if (rnd.nextInt(12) == 0) ":" else "://") + pick(users, true) + pick(hosts, true) + pick(ports, true) + pick(paths, false)
             val real = trusted(url); val mutant = trustedWithoutUserinfoCheck(url)
             if (real) trustedCount++
             if (real != mutant) differ++
