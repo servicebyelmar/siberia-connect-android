@@ -141,6 +141,27 @@ jobs:
           fi
         fi
 
+    - name: Unit test results (annotations)
+      if: always()
+      run: |
+        # результат каждого теста и признак повтора скачивания — в аннотации запуска
+        if [ -f /tmp/unit.first.log ]; then echo "::notice title=unit retries::ПОВТОР СКАЧИВАНИЯ БЫЛ: 1 (первый запуск упал на загрузке зависимостей)"; else echo "::notice title=unit retries::повторов скачивания: 0"; fi
+        python3 - <<'PY'
+        import glob, xml.etree.ElementTree as ET, collections
+        per = collections.OrderedDict(); tot = [0, 0, 0, 0]
+        for f in sorted(glob.glob("V2rayNG/app/build/test-results/**/*.xml", recursive=True)):
+            try: r = ET.parse(f).getroot()
+            except Exception: continue
+            for tc in r.iter("testcase"):
+                cls = tc.get("classname", "").split(".")[-1]
+                st = "FAIL" if tc.find("failure") is not None or tc.find("error") is not None else ("SKIP" if tc.find("skipped") is not None else "ok")
+                per.setdefault(cls, []).append("%s:%s" % (tc.get("name"), st))
+                tot[0] += 1; tot[1] += st == "ok"; tot[2] += st == "FAIL"; tot[3] += st == "SKIP"
+        print("::notice title=unit итог::тестов %d, пройдено %d, упало %d, пропущено %d" % tuple(tot))
+        for cls, items in per.items():
+            print("::notice title=unit %s::%s" % (cls, "; ".join(items)[:3000].replace("%", "%25")))
+        PY
+
     - name: Unit test failure summary (annotations)
       if: failure()
       run: |
