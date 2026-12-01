@@ -157,14 +157,20 @@ object ScNetRules {
     /** (код сети оператора, мобильная ли сеть). Код — только для мобильной сети; для Wi-Fi оператора определяет сервер по IP. */
     private fun netInfo(ctx: Context): Pair<String, Boolean> = runCatching {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val net = cm.allNetworks.firstOrNull { n ->
-            val c = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
-            c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-                c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        } ?: return@runCatching "" to false
-        val caps = cm.getNetworkCapabilities(net) ?: return@runCatching "" to false
-        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return@runCatching "" to false
+        // все рабочие сети без VPN; порядок списка системой не гарантируется, поэтому смотрим на набор целиком
+        val caps = cm.allNetworks.mapNotNull { n ->
+            cm.getNetworkCapabilities(n)?.takeIf {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }
+        }
+        if (caps.isEmpty()) return@runCatching "" to false
+        val mobile = ScNetRulesPolicy.isMobile(
+            caps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) },
+            caps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) },
+        )
+        if (!mobile) return@runCatching "" to false
         val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
         val op = tm?.networkOperator?.takeIf { it.length >= 5 } ?: tm?.simOperator?.takeIf { it.length >= 5 }.orEmpty()
         op to true

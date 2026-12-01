@@ -69,6 +69,12 @@ object ScNetRulesPolicy {
     fun domainsMark(domains: List<String>): String =
         if (domains.isEmpty()) "" else Integer.toHexString(domains.sorted().joinToString("|").hashCode()) + "." + domains.size
 
+    /**
+     * Мобильная ли сеть. Если есть и Wi-Fi/Ethernet, и мобильная передача (телефон подключён к обоим), система по умолчанию ведёт
+     * трафик по Wi-Fi/Ethernet, поэтому и замеры, и совет относятся к ней, а не к мобильной сети.
+     */
+    fun isMobile(hasCellular: Boolean, hasWifiOrEthernet: Boolean): Boolean = hasCellular && !hasWifiOrEthernet
+
     fun hostPort(host: String?, port: String?): String? {
         val h = host?.trim()?.lowercase().orEmpty()
         val p = port?.trim()?.toIntOrNull()

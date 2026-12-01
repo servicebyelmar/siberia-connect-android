@@ -80,6 +80,14 @@ class ScNetRulesPolicyTest {
     }
 
     @Test
+    fun wifiWinsOverCellularWhenBothAreUp() {
+        assertTrue(ScNetRulesPolicy.isMobile(hasCellular = true, hasWifiOrEthernet = false))
+        assertFalse(ScNetRulesPolicy.isMobile(hasCellular = true, hasWifiOrEthernet = true))     // телефон на Wi-Fi с включённой мобильной передачей
+        assertFalse(ScNetRulesPolicy.isMobile(hasCellular = false, hasWifiOrEthernet = true))
+        assertFalse(ScNetRulesPolicy.isMobile(hasCellular = false, hasWifiOrEthernet = false))
+    }
+
+    @Test
     fun hostPortIsNormalized() {
         assertEquals("a.example:443", ScNetRulesPolicy.hostPort(" A.Example ", "443"))
         assertNull(ScNetRulesPolicy.hostPort("", "443"))
