@@ -51,6 +51,7 @@ import com.v2ray.ang.R
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.ScLock
+import com.v2ray.ang.handler.ScNetRules
 import com.v2ray.ang.handler.ScNodeMemory
 import com.v2ray.ang.handler.ScWatchdog
 import com.v2ray.ang.handler.ScTelemetry
@@ -450,6 +451,7 @@ class ScActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) { ensureGeoFiles() }
         // apk_v4: скорость в уведомлении включена по умолчанию (один раз)
         lifecycleScope.launch(Dispatchers.IO) { syncDirectApps(firstRun = !prefs.getBoolean("defaults_v6", false)) }
+        netRulesRefresh()
         if (!prefs.getBoolean("defaults_v4", false)) {
             MmkvManager.encodeSettings(AppConfig.PREF_SPEED_ENABLED, true)
             prefs.edit().putBoolean("defaults_v4", true).apply()
@@ -835,15 +837,31 @@ class ScActivity : ComponentActivity() {
         // 1) рейтинг сервера (нагрузка/доступность); нет ответа — просто пинг-проба ниже
         val rank = runCatching { account.nodesRank() }.getOrNull()
         rank?.let { connectTimeoutMs = it.connectTimeoutMs; lastRank = it }
+        // netrules_v1: совет по оператору запрашиваем параллельно с замером узлов — подключение он не задерживает; выключено — null
+        val direct = !running
+        val adviceJob = if (direct && ScNetRules.adviceOn(this)) lifecycleScope.async(Dispatchers.IO) {
+            runCatching { ScNetRules.fetchAdvice(applicationContext, account.token, netKey, true) }.getOrNull()
+        } else null
         // 2) пинг-проба через ядро; перегруженные и недоступные ноды отсеиваем, если остались другие
         val res = measureAll(list)
+        val advice = runCatching { adviceJob?.await() }.getOrNull()
+        if (direct && ScNetRules.probeOn(this)) runCatching {
+            // только завершённые замеры (не успевшие не считаем сбоем), отправка в фоне и не чаще раза в 10 минут
+            val probes = ScNetRulesPolicy.buildProbes(list.mapIndexed { i, g ->
+                val c = MmkvManager.decodeServerConfig(g)
+                Triple(c?.server, c?.serverPort, res[i])
+            })
+            ScNetRules.report(applicationContext, account.token, probes, true)
+        }
         var ok = list.indices.filter { (res[it] ?: -1L) > 0L }
         if (ok.isEmpty()) return   // никто не ответил — скорее всего, нет интернета; оставляем прежний сервер
         ok.filter { nodeOf(rank, list[it])?.available != false }.takeIf { it.isNotEmpty() }?.let { ok = it }
+        // узлы, которые у этого оператора не советуют, убираем, только если остались другие рабочие
+        if (advice != null) ok.filter { adviceOf(list[it], advice) != 2 }.takeIf { it.isNotEmpty() }?.let { ok = it }
         val best = ok.minOf { res[it]!! }
         val slack = maxOf(20L, best * 15 / 100)
         val pick = ok.filter { res[it]!! <= best + slack }
-            .minWithOrNull(compareBy({ nodeOf(rank, list[it])?.rank ?: 99 }, { it })) ?: return
+            .minWithOrNull(compareBy({ adviceOf(list[it], advice) }, { nodeOf(rank, list[it])?.rank ?: 99 }, { it })) ?: return
         MmkvManager.setSelectServer(list[pick])
     }
 
@@ -906,8 +924,10 @@ class ScActivity : ComponentActivity() {
             return
         }
         val rank = runCatching { account.nodesRank() }.getOrNull()
+        val advice = ScNetRules.cachedAdvice(this, netKey)      // netrules_v1: только кэш, без сети; нет совета (или выключено) — порядок прежний
         val next = list.withIndex().minWithOrNull(
-            compareBy({ if (nodeOf(rank, it.value)?.available == false) 1 else 0 }, { nodeOf(rank, it.value)?.rank ?: 99 }, { it.index })
+            compareBy({ if (nodeOf(rank, it.value)?.available == false) 1 else 0 }, { adviceOf(it.value, advice) },
+                { nodeOf(rank, it.value)?.rank ?: 99 }, { it.index })
         )?.value ?: return
         MmkvManager.setSelectServer(next)
         emit(JSONObject().put("type", "toast").put("text", "Сервер не отвечает — переключаюсь на резервный"))
@@ -971,9 +991,12 @@ class ScActivity : ComponentActivity() {
             if (MmkvManager.decodeSettingsBool(AppConfig.PREF_PER_APP_PROXY, false) != true) return
             val viaVpn = prefs.getStringSet("direct_removed", emptySet()) ?: emptySet()
             val set = MmkvManager.decodeSettingsStringSet(AppConfig.PREF_PER_APP_PROXY_SET)?.toMutableSet() ?: mutableSetOf()
-            val before = set.size
-            launcherPkgs().filter { it !in NEED_VPN && it !in viaVpn && it !in set }.forEach { set.add(it) }
-            if (set.size != before || firstRun) MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, set)
+            val before = set.toSet()
+            val needVpn = ScNetRules.needVpn(this, NEED_VPN)      // netrules_v1: серверный список (если включено и принят), иначе зашитый
+            launcherPkgs().filter { it !in needVpn && it !in viaVpn && it !in set }.forEach { set.add(it) }
+            // netrules_v1: сервер мог перевести приложение в «нужен VPN»; свой выбор пользователя не трогаем
+            if (ScNetRules.rulesOn(this) && !appsCustomized()) set.removeAll(needVpn)
+            if (set != before || firstRun) MmkvManager.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, set)
         }
     }
 
@@ -997,7 +1020,7 @@ class ScActivity : ComponentActivity() {
     )
 
     private fun rulesJson(kind: String): String = when (kind) {
-        "smart" -> RU_ROUTING
+        "smart" -> ScNetRules.smartRules(this, RU_ROUTING)      // netrules_v1: + серверные домены; выключено — ровно RU_ROUTING
         "safe" -> SAFE_ROUTING
         else -> BASE_ROUTING
     }
@@ -1011,7 +1034,44 @@ class ScActivity : ComponentActivity() {
             runCatching { SettingsManager.resetRoutingRulesets(rulesJson(want)) }
         }
         if (have != want) prefs.edit().putString("rules_kind", want).apply()
+        applyNetDomains()
     }
+
+    /**
+     * netrules_v1: серверные домены «напрямую» попадают в правила движка только в умном режиме на установках с умными правилами
+     * по умолчанию (defaults_v6). Функция выключена и доменов не было — ничего не происходит.
+     */
+    private fun applyNetDomains() {
+        runCatching {
+            val want = ScNetRules.domainsMark(this)
+            val have = prefs.getString("nr_dom_mark", "").orEmpty()
+            if (want == have) return
+            if (splitMode() != ScSplitPolicy.SMART || prefs.getString("rules_kind", null) != "smart" || !prefs.getBoolean("defaults_v6", false)) return
+            if (SettingsManager.resetRoutingRulesets(rulesJson("smart"))) prefs.edit().putString("nr_dom_mark", want).apply()
+        }
+    }
+
+    /** netrules_v1: при запуске подтягиваем свежие правила; изменились — применяем. Выключено флагом — не делает ничего. */
+    private fun netRulesRefresh() {
+        if (!BuildConfig.NETRULES) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                ScNetRules.setBuiltin(RU_DIRECT.size, NEED_VPN.size)
+                if (ScNetRules.refresh(applicationContext)) {
+                    syncDirectApps(firstRun = false)
+                    applyNetDomains()
+                }
+            }
+        }
+    }
+
+    /** Место узла в совете сервера (0 советуют, 1 нет мнения, 2 не советуют); нет совета — 1 без обращения к конфигу. */
+    private fun adviceOf(guid: String, advice: ScNetRulesPolicy.Advice?): Int =
+        if (advice == null) 1 else ScNetRulesPolicy.adviceRank(hostPortOf(guid), advice)
+
+    /** Адрес узла «хост:порт» для сверки с советом сервера. */
+    private fun hostPortOf(guid: String): String? =
+        MmkvManager.decodeServerConfig(guid)?.let { ScNetRulesPolicy.hostPort(it.server, it.serverPort) }
 
     private fun applySplit(mode: String) {
         prefs.edit().putString("split_mode", mode).putBoolean("ru_direct", mode == ScSplitPolicy.SMART).apply()
@@ -1050,14 +1110,16 @@ class ScActivity : ComponentActivity() {
         val acts = launcherApps()
         val seen = HashSet<String>()
         val arr = JSONArray()
+        val ruDirect = ScNetRules.directApps(this, RU_DIRECT)
+        val needVpn = ScNetRules.needVpn(this, NEED_VPN)
         acts.mapNotNull { ri ->
             val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
             if (pkg == BuildConfig.APPLICATION_ID || !seen.add(pkg)) return@mapNotNull null
-            Triple(pkg, ri.loadLabel(pm).toString(), pkg in RU_DIRECT)
+            Triple(pkg, ri.loadLabel(pm).toString(), pkg in ruDirect)
         }.sortedWith(compareBy<Triple<String, String, Boolean>>({ it.first !in set }, { !it.third }, { it.second.lowercase() }))
             .forEach { (pkg, name, rec) ->
                 arr.put(JSONObject().put("pkg", pkg).put("name", name).put("sel", pkg in set)
-                    .put("rec", rec).put("vpn", pkg in NEED_VPN).put("icon", iconData(pkg)))
+                    .put("rec", rec).put("vpn", pkg in needVpn).put("icon", iconData(pkg)))
             }
         return JSONObject().put("type", "apps").put("on", on).put("list", arr)
     }
