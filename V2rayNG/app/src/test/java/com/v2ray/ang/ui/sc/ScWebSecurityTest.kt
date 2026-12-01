@@ -93,6 +93,16 @@ class ScWebSecurityTest {
         }
         assertTrue(n >= 40, "найдено методов моста: $n")
     }
+    @Test fun bridgeTrustState_isDerivedFromActualNavigation_notAssumed() {
+        val a = act()
+        assertTrue(Regex("private fun bridgeOk\\(\\): Boolean \\{[^}]*return pageTrusted\\s*\\}", RegexOption.DOT_MATCHES_ALL).containsMatchIn(a), "bridgeOk обязан возвращать pageTrusted")
+        assertTrue(Regex("@Volatile private var pageTrusted = false").containsMatchIn(a), "по умолчанию страница НЕ доверена")
+        for (fn in listOf("override fun onPageStarted", "override fun doUpdateVisitedHistory")) {
+            val body = a.substringAfter(fn).substringBefore("override fun ", a.length.toString().let { "}\n\n" }).take(400)
+            assertTrue(body.contains("pageTrusted = ScWebPolicy.isTrustedPage("), "$fn должен выставлять доверие по фактическому адресу")
+        }
+        assertTrue(a.substringAfter("override fun onReceivedSslError").take(200).contains("pageTrusted = false"))
+    }
     @Test fun webViewClient_usesPolicy_neverProceedsOnSslError_andTracksActualUrl() {
         val a = act()
         assertTrue(a.contains("ScWebPolicy.isTrustedNavigation("), "навигация должна идти через политику")
