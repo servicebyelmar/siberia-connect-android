@@ -135,4 +135,38 @@ class ScWebSecurityTest {
         assertTrue(m.contains("android:dataExtractionRules=\"@xml/sc_data_extraction_rules\"") && m.contains("android:fullBackupContent=\"@xml/sc_backup_rules\""))
         for (f in listOf("res/xml/sc_backup_rules.xml", "res/xml/sc_data_extraction_rules.xml")) { val t = main(f); assertTrue(t.contains("path=\"mmkv\"") && t.contains("sc_secure.xml") && t.contains("sc_cmd_auth.lock"), f) }
     }
+
+    // ── мутация w4: отдельная проверка userinfo в ScWebPolicy.parse эквивалентна поведению без неё ──
+    @Test fun userinfoIsPartOfRawAuthority_soExplicitUserinfoCheckIsRedundant() {
+        val a = java.net.URI("https://sibirapp.duckdns.org@evil.com/"); val b = java.net.URI("https://user:pw@sibirapp.duckdns.org/")
+        assertEquals("sibirapp.duckdns.org@evil.com", a.rawAuthority); assertEquals("evil.com", a.host)      // «наш» хост виден только как userinfo
+        assertEquals("user:pw@sibirapp.duckdns.org", b.rawAuthority)                                           // userinfo входит в authority даже у нашего хоста
+        assertFalse(a.rawAuthority in OURS); assertFalse(b.rawAuthority in OURS)
+    }
+
+    /** Реализация БЕЗ отдельной проверки userinfo (то, что получается при мутации w4). */
+    private fun trustedWithoutUserinfoCheck(url: String?): Boolean {
+        if (url.isNullOrBlank() || url.length > 4096) return false
+        val u = try { java.net.URI(url) } catch (e: Exception) { return false }
+        val scheme = u.scheme?.lowercase() ?: return false; val auth = u.rawAuthority ?: return false
+        return scheme == "https" && auth in OURS
+    }
+
+    @Test fun mutantW4_isEquivalent_differentialOver20000GeneratedAddresses() {
+        val rnd = java.util.Random(20261201L)
+        val schemes = listOf("https", "http", "HTTPS", "ftp", "")
+        val users = listOf("", "u@", "u:p@", "sibirapp.duckdns.org@", "%40", "a%40b@", ":@", "@", "sibirapp.duckdns.org:443@", "x\\@")
+        val hosts = listOf("sibirapp.duckdns.org", "sibir-cloud-api.ru", "evil.com", "sibirapp.duckdns.org.evil.com", "SIBIRAPP.duckdns.org", "sibirapp.duckdns.org.", "[::1]", "127.0.0.1", "", "sibirаpp.duckdns.org")
+        val ports = listOf("", ":443", ":9443", ":8443", ":", ":0", ":99999", ":abc")
+        val paths = listOf("", "/", "/app/?native=1", "/a b", "/%2f", "?x=https://sibirapp.duckdns.org/", "#@evil.com", "/\\u0000")
+        var trustedCount = 0; var differ = 0
+        repeat(20000) {
+            val url = schemes[rnd.nextInt(schemes.size)] + (if (rnd.nextInt(12) == 0) ":" else "://") + users[rnd.nextInt(users.size)] + hosts[rnd.nextInt(hosts.size)] + ports[rnd.nextInt(ports.size)] + paths[rnd.nextInt(paths.size)]
+            val real = trusted(url); val mutant = trustedWithoutUserinfoCheck(url)
+            if (real) trustedCount++
+            if (real != mutant) differ++
+        }
+        assertEquals(0, differ, "реализации различаются на $differ адресах")
+        assertTrue(trustedCount > 100, "корпус должен содержать доверенные адреса, иначе сравнение пусто: $trustedCount")
+    }
 }

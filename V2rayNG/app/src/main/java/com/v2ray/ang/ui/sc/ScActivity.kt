@@ -1251,17 +1251,12 @@ class ScActivity : ComponentActivity() {
 
     // ── link_v1: вход по ссылке из бота ──
     // unified_v1: siberiaconnect://auth?token=… (и старый login?c=…) — одноразовый вход «Подключить в 1 клик»
-    private fun dlCode(i: Intent?): String? {
-        val d = i?.data ?: return null
-        if (d.scheme != "siberiaconnect" || (d.host != "login" && d.host != "auth")) return null
-        val c = d.getQueryParameter("token") ?: d.getQueryParameter("c") ?: return null
-        return c.takeIf { Regex("^[A-Za-z0-9_-]{8,64}$").matches(it) }
-    }
+    private fun dlCode(i: Intent?): String? = ScDeepLink.parseCode(i?.data?.toString())
 
-    /** Входа ещё нет — кабинет входит сразу (dla); есть другой аккаунт — спросит «Войти как …?» (dl). */
+    /** Вход по ссылке: ВСЕГДА с подтверждением «Войти как …?» (D1) — и на новой установке тоже; молчаливый вход (&dla) отменён. */
     private fun dlUrl(i: Intent?): String? {
         val c = dlCode(i) ?: return null
-        return if (account.replaceable) "$PRIMARY_HOME&dla=$c" else "$PRIMARY_HOME&dl=$c"
+        return ScDeepLink.homeUrl(PRIMARY_HOME, c)
     }
 
     override fun onNewIntent(intent: Intent) {
