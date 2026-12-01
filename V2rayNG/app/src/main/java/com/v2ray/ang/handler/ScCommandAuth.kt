@@ -94,6 +94,25 @@ class CommandAuth(private val store: SecretStore, private val generate: () -> St
  * Возвращает true, если команду надо обработать дальше.
  */
 object ScServiceCommands {
+    /** Что делать с входящим сообщением приёмника службы. */
+    enum class Decision { REJECT, COMMAND, SYSTEM_EVENT }
+
+    /** Защищённые системные рассылки (их не может отправить приложение), на которые приёмник службы тоже подписан: экран включён/выключен/разблокирован. */
+    private val SYSTEM_ACTIONS = setOf("android.intent.action.SCREEN_ON", "android.intent.action.SCREEN_OFF", "android.intent.action.USER_PRESENT")
+
+    /**
+     * Единое решение для приёмника службы: команда приложения (действие [serviceAction]) принимается ТОЛЬКО с верным секретом;
+     * системные события экрана секрета не несут и проходят как раньше; всё прочее отбрасывается.
+     */
+    fun classify(action: String?, candidate: String?, key: Int?, auth: CommandAuth, marks: ScStopMarks, serviceAction: String): Decision = when {
+        action == serviceAction -> if (accept(candidate, key, auth, marks)) Decision.COMMAND else Decision.REJECT
+        action in SYSTEM_ACTIONS -> Decision.SYSTEM_EVENT
+        else -> Decision.REJECT
+    }
+
+    /** Ключ команды, который разрешено исполнять: только у принятой команды приложения; у системных событий и отклонённых — никакого. */
+    fun commandKey(decision: Decision, key: Int?): Int? = if (decision == Decision.COMMAND) key else null
+
     fun accept(candidate: String?, key: Int?, auth: CommandAuth, marks: ScStopMarks): Boolean {
         if (!auth.verify(candidate)) return false
         key?.let { marks.onServiceCommand(it) }

@@ -467,13 +467,15 @@ object CoreServiceManager {
          */
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val serviceControl = serviceControl?.get() ?: return
-            // SECURITY: приёмник на Android 13+ экспортируется — команды без секрета приложения отбрасываются (см. ScCommandAuth)
-            // единая точка всех путей остановки (кнопка, ярлык, плитка, виджет, «Стоп»/«Перезапуск» в уведомлении): подлинность, затем метка «намеренная остановка — не сбой VPN»
-            if (!ScServiceCommands.accept(intent?.getStringExtra(CommandAuth.EXTRA), intent?.getIntExtra("key", 0), ScCommandAuth.auth, ScStopMarksHolder.marks)) {
+            // SECURITY: приёмник на Android 13+ экспортируется — команды без секрета приложения отбрасываются (см. ScCommandAuth);
+            // системные события экрана (SCREEN_ON/OFF) секрета не несут и обрабатываются как раньше.
+            // Единая точка всех путей остановки (кнопка, ярлык, плитка, виджет, «Стоп»/«Перезапуск» в уведомлении): подлинность, затем метка «намеренная остановка — не сбой VPN».
+            val decision = ScServiceCommands.classify(intent?.action, intent?.getStringExtra(CommandAuth.EXTRA), intent?.getIntExtra("key", 0), ScCommandAuth.auth, ScStopMarksHolder.marks, AppConfig.BROADCAST_ACTION_SERVICE)
+            if (decision == ScServiceCommands.Decision.REJECT) {
                 LogUtil.w(AppConfig.TAG, "CoreServiceManager: команда без подтверждения отброшена")
                 return
             }
-            when (intent?.getIntExtra("key", 0)) {
+            when (ScServiceCommands.commandKey(decision, intent?.getIntExtra("key", 0))) {
                 AppConfig.MSG_REGISTER_CLIENT -> {
                     if (isRunning()) {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
@@ -515,7 +517,7 @@ object CoreServiceManager {
 
                 AppConfig.MSG_MEASURE_DELAY -> {
                     if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
-                    measureV2rayDelay(intent.getStringExtra("content").orEmpty())
+                    measureV2rayDelay(intent?.getStringExtra("content").orEmpty())
                 }
             }
 

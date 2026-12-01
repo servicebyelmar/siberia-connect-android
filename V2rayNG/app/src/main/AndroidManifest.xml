@@ -289,7 +289,7 @@
         </receiver>
         <receiver
             android:name=".receiver.BootReceiver"
-            android:exported="true"
+            android:exported="false"
             android:label="BootReceiver">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
