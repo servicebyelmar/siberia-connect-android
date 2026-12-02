@@ -279,7 +279,7 @@ if __name__ == "__main__":
         check("сценарий завершился без исключения", False, repr(e))
     finally:
         adb("logcat", "-d", "-t", "3000")
-        open(f"{OUT}/logcat.txt", "w", encoding="utf8").write(adb("logcat", "-d", "-t", "4000"))
+        open(f"{OUT}/logcat.txt", "w", encoding="utf8").write(adb("logcat", "-d", timeout=120))
         shot("99_final")
         bad = [c for c in CHECKS if not c[1]]
         with open(f"{OUT}/RESULT.md", "w", encoding="utf8") as f:
