@@ -9,7 +9,7 @@ node() { # имя порт uuid-хвост исходящий_адрес
 {"log":{"loglevel":"info","access":"$ROOT/$OUT/$1_access.log","error":"$ROOT/$OUT/$1_error.log"},
  "inbounds":[{"tag":"$1-in","listen":"0.0.0.0","port":$2,"protocol":"vless",
    "settings":{"clients":[{"id":"6f2a1c3e-0000-4000-8000-0000000000$3"}],"decryption":"none"},"streamSettings":{"network":"tcp"}}],
- "outbounds":[{"tag":"direct","protocol":"freedom","sendThrough":"$4","settings":{"redirect":"127.0.0.1:8099"}}]}
+ "outbounds":[{"tag":"direct","protocol":"freedom","sendThrough":"$4","settings":{"redirect":"127.0.0.1:8099","finalRules":[{"action":"allow","network":"tcp","ip":["127.0.0.0/8"],"port":"8099"}]}}]}
 EOF
   nohup xray/xray run -c "$OUT/$1.json" > "$OUT/$1_stdout.log" 2>&1 &
 }
