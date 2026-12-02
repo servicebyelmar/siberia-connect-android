@@ -214,6 +214,23 @@ android {
 
 }
 
+// SECURITY/BUILD: без нативных библиотек hev-socks5-tunnel VPN-служба падает при подключении (UnsatisfiedLinkError, RC1).
+// Сборка останавливается, если для любой из 4 архитектур нет libhev-socks5-tunnel.so или libhevsockstun.so (их кладёт compile-hevtun.sh в app/libs).
+// Отключить можно только явно: -PscSkipHevCheck=true (не для релизных сборок).
+val verifyHevLibs = tasks.register("verifyHevLibs") {
+    group = "verification"
+    val libsDir = layout.projectDirectory.dir("libs")
+    val skip = (project.findProperty("scSkipHevCheck") as String?) == "true"
+    doLast {
+        if (skip) { logger.warn("verifyHevLibs: ПРОПУЩЕНО по -PscSkipHevCheck=true"); return@doLast }
+        val missing = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").flatMap { abi ->
+            listOf("libhev-socks5-tunnel.so", "libhevsockstun.so").filter { !libsDir.file("$abi/$it").asFile.isFile }.map { "$abi/$it" }
+        }
+        if (missing.isNotEmpty()) throw GradleException("Сборка остановлена: нет нативных библиотек hev-socks5-tunnel: $missing. Выполните compile-hevtun.sh и скопируйте libs в V2rayNG/app.")
+    }
+}
+tasks.named("preBuild") { dependsOn(verifyHevLibs) }
+
 dependencies {
     // Core Libraries
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
