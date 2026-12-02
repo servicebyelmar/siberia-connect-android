@@ -508,11 +508,15 @@ class ScTvActivity : ComponentActivity() {
     private fun orgName() = appPrefs.getString("svoi_org", "").orEmpty().ifEmpty { "Помощник" }
 
     private fun helpScreen(title: String, body: String, a: String?, onA: (() -> Unit)?, b: String?, onB: (() -> Unit)?) = runOnUiThread {
+        // Опрос состояния перерисовывает экран каждые несколько секунд: фокус, уже выбранный пультом, не сбрасываем
+        // (иначе с «Переключить» нельзя перейти на «Отклонить» — фокус возвращается назад).
+        val keepFocus = helpView.visibility == View.VISIBLE && hTitle.text.toString() == title &&
+            ((hA.hasFocus() && a != null) || (hB.hasFocus() && b != null))
         mainView.visibility = View.GONE; pairView.visibility = View.GONE; helpView.visibility = View.VISIBLE
         hTitle.text = title; hBody.text = body
         hA.visibility = if (a == null) View.GONE else View.VISIBLE; hA.text = a.orEmpty(); hA.setOnClickListener { onA?.invoke() }
         hB.visibility = if (b == null) View.GONE else View.VISIBLE; hB.text = b.orEmpty(); hB.setOnClickListener { onB?.invoke() }
-        (if (a != null) hA else hB).requestFocus()
+        if (!keepFocus) (if (a != null) hA else hB).requestFocus()
     }
 
     private fun closeHelp() = runOnUiThread {
