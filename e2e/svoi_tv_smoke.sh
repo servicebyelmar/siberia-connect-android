@@ -17,7 +17,7 @@ AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | tail -1)
 grep -E "^package:" "$OUT/badging.txt" | tee "$OUT/package.txt"
 grep -q "name='com.siberiaconnect.vpn.tv'" "$OUT/badging.txt" && ok "package id com.siberiaconnect.vpn.tv" || bad "package id"
 grep -q "versionName='1.6.0'" "$OUT/badging.txt" && ok "versionName 1.6.0" || bad "versionName"
-grep -q "android.intent.category.LEANBACK_LAUNCHER" "$OUT/badging.txt" && ok "LEANBACK_LAUNCHER" || bad "LEANBACK_LAUNCHER"
+grep -q "leanback-launchable-activity" "$OUT/badging.txt" && ok "LEANBACK_LAUNCHER" || bad "LEANBACK_LAUNCHER"
 unzip -o -q "$APK" 'classes*.dex' -d "$OUT/dex" 2>/dev/null
 strings "$OUT/dex"/classes*.dex | grep -q "sibirapp.duckdns.org" && ok "в сборке адрес API sibirapp.duckdns.org" || bad "адрес API"
 strings "$OUT/dex"/classes*.dex | grep -q "api/v1/svoi/tv/" && ok "в сборке маршрут /app/api/v1/svoi/tv/" || bad "маршрут svoi"
