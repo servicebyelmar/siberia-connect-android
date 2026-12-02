@@ -97,7 +97,7 @@ class ScSvoiPrefsStore(private val p: SharedPreferences) : ScSvoiStore {
     override fun remove(vararg k: String) { p.edit().also { e -> k.forEach { e.remove(it) } }.apply() }
 }
 
-open class ScSvoiApi(private val token: () -> String, private val base: String = "https://${ScActivity.PRIMARY_HOST}/app/api/v1/svoi/tv/") {
+open class ScSvoiApi(private val token: () -> String, private val base: String = ScEndpoints.svoiTv()) {
     data class Resp(val http: Int, val json: JSONObject?) {
         val ok get() = http == 200 && json?.optBoolean("ok") == true
     }

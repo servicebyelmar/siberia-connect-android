@@ -9,12 +9,15 @@
 Секреты задаются переменными окружения SVOI_BOT_TOKEN, SVOI_BOT_SECRET, SVOI_BILLING_SECRET (значения не печатаются).
 """
 import argparse
+import base64
 import hashlib
 import hmac
 import json
 import os
+import secrets
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from svoi_core import Svoi, SvoiError, verify_init_data
@@ -29,6 +32,8 @@ class Env:
         self.main = {}
         self.nodes = ["Тайга", "Лёд", "Ирбис – Южный"]
         self.names = {}
+        self.pairs = {}                                   # pair_id -> {secret, token, code, label}
+        self.node_ports = {"Тайга": 10001, "Лёд": 10002}  # тестовые узлы (xray на хосте, с эмулятора — 10.0.2.2)
         self.svoi = Svoi(db, clock=lambda: time.time() + self.offset, main_exp=lambda u: self.main.get(u, 0),
                          catalog=lambda u: list(self.nodes), name_of=lambda u: self.names.get(u, "Организатор"),
                          notify=lambda chat, text, link=None: self.sink.append({"chat": chat, "text": text, "link": link}),
@@ -52,6 +57,28 @@ def make_handler(env: Env, test_mode: bool):
             self.end_headers()
             self.wfile.write(raw)
 
+        def do_GET(self):
+            p = self.path.split("?")[0]
+            if p == "/generate_204":
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                print(f"GEN204 from {self.client_address[0]}", flush=True)
+                return
+            if p == "/app/api/v1/svoi/ctl":          # контрольный адрес: какой внешний адрес видит сервер
+                print(f"CTL from {self.client_address[0]}", flush=True)
+                return self._send(200, {"ok": True, "ip": self.client_address[0]})
+            if p.startswith("/sub/"):
+                body = "\n".join(f"vless://6f2a1c3e-0000-4000-8000-0000000000{i:02d}@10.0.2.2:{port}?encryption=none&security=none&type=tcp#{urllib.parse.quote(name)}"
+                                 for i, (name, port) in enumerate(env.node_ports.items(), 1))
+                raw = base64.b64encode(body.encode())
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                return self.wfile.write(raw)
+            self._send(404, {"ok": False})
+
         def do_POST(self):
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if n else b""
@@ -68,6 +95,8 @@ def make_handler(env: Env, test_mode: bool):
 
         def route(self, p, b, raw):
             h = self.headers
+            if p.startswith("/app/api/v1/") and not p.startswith("/app/api/v1/svoi/"):
+                return self.v1(p[len("/app/api/v1/"):], b, h)
             if p.startswith("/app/api/v1/svoi/tv/"):
                 op, tok = p.rsplit("/", 1)[1], h.get("X-App-Token", "")
                 rid = b.get("id")
@@ -106,6 +135,8 @@ def make_handler(env: Env, test_mode: bool):
                 op = p.rsplit("/", 1)[1]
                 if op == "pair_start":
                     return s.tv_pair_start(h.get("X-App-Token", ""), str(b.get("label", "Android TV")))
+                if op == "pairs":
+                    return {"ok": True, "codes": [v["code"] for v in env.pairs.values()]}
                 if op == "sink":
                     out, env.sink[:] = list(env.sink), []
                     return {"ok": True, "messages": out}
@@ -129,6 +160,35 @@ def make_handler(env: Env, test_mode: bool):
                                      "amount": b.get("amount", 99)}).encode()
                     sig = hmac.new(s.billing_secret.encode(), ev, hashlib.sha256).hexdigest()
                     return s.billing_event(ev, sig)
+            raise SvoiError(404, "route")
+
+        def sub_url(self):
+            return f"http://{self.headers.get('Host')}/sub/test"
+
+        def v1(self, op, b, h):
+            """Минимальный слой входа ТВ (как у боевого /app/api/v1): код на экране → привязка близким в боте → токен ТВ."""
+            if op == "tv/pair/start":
+                pid, secret, token = secrets.token_hex(6), secrets.token_hex(8), secrets.token_urlsafe(24)
+                code = s.tv_pair_start(token, str(b.get("device_name", "Android TV")))["code"]
+                env.pairs[pid] = {"secret": secret, "token": token, "code": code}
+                return {"ok": True, "pair_id": pid, "device_secret": secret, "user_code": code, "qr_url": "", "expires_in": 600, "interval": 2}
+            if op == "tv/pair/poll":
+                pr = env.pairs.get(b.get("pair_id"))
+                if not pr or pr["secret"] != b.get("device_secret"):
+                    return {"ok": True, "state": "expired"}
+                if s.q1("SELECT 1 FROM svoi_seats WHERE tv_token_hash=? AND status='bound'", hashlib.sha256(pr["token"].encode()).hexdigest()):
+                    return {"ok": True, "state": "approved", "token": pr["token"], "link": self.sub_url(), "account_state": "active"}
+                return {"ok": True, "state": "pending"}
+            tok = h.get("X-App-Token", "")
+            seat = s.q1("SELECT * FROM svoi_seats WHERE tv_token_hash=? AND status='bound'", hashlib.sha256(tok.encode()).hexdigest())
+            if not seat:
+                raise SvoiError(403, "сессия не действует")
+            if op == "status":
+                return {"ok": True, "status": {"state": "active", "link": self.sub_url(), "message": "",
+                                               "svoi": {"org_name": env.names.get(seat["org_id"], "Организатор")}}}
+            if op == "nodes/rank":
+                return {"ok": True, "best": "Тайга", "connect_timeout_ms": 6000,
+                        "nodes": [{"key": n.lower(), "name": n, "available": True, "load": 0.1 * i, "rank": i} for i, n in enumerate(env.node_ports, 1)]}
             raise SvoiError(404, "route")
 
     return Hd

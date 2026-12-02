@@ -46,6 +46,7 @@ object ScLock {
 
     fun isAllowedSubUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
+        if (com.v2ray.ang.ui.sc.ScEndpoints.isTestSubUrl(url)) return true     // только тестовая сборка «Свои»
         return runCatching {
             val u = URI(url.trim())
             u.scheme.equals("https", ignoreCase = true) &&

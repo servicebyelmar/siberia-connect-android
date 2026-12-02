@@ -20,6 +20,8 @@ android {
         buildConfigField("boolean", "ICE_UI", "false")
         buildConfigField("boolean", "ICE_TEST", "false")
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
+        // Тестовый контур «Свои»: адрес изолированного сервера (-PsvoiTestBase=http://10.0.2.2:8099). В релизных сборках пусто.
+        buildConfigField("String", "SVOI_TEST_BASE", "\"${(project.findProperty("svoiTestBase") as String?).orEmpty()}\"")
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {

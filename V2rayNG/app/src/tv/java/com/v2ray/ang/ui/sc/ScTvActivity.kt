@@ -127,7 +127,9 @@ class ScTvActivity : ComponentActivity() {
         MessageHelper.sendMsg2Service(this, AppConfig.MSG_REGISTER_CLIENT, "")
         firstRunDefaults()
         route()
-        checkUpdate()
+        if (!ScEndpoints.isTest) checkUpdate()      // тестовая сборка не обращается к боевому каналу обновлений
+        // Тестовый контур: замер узлов идёт на условный контрольный адрес, который узлы перенаправляют на тестовый сервер.
+        else MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, "http://${ScEndpoints.TEST_TUNNEL_HOST}/generate_204")
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // «Назад» на экране помощи только закрывает экран: это НЕ согласие и НЕ отмена запроса

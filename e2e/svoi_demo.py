@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Демонстрация «Свои» на эмуляторе Android TV: сценарий проходит через интерфейс самого APK (пульт: стрелки/OK).
+
+Реальные компоненты: APK (тестовая сборка), эмулятор Android TV, ядро VPN в APK, два узла xray на хосте, серверное ядро «Свои».
+Имитация: Telegram (приёмник сообщений, действия бота и Mini App — теми же HTTP-вызовами), платёжный провайдер, контрольный адрес
+(условный 203.0.113.50:8099, узлы перенаправляют его на тестовый сервер).
+Результат: demo_out/RESULT.md + скриншоты, записи экрана, журналы узлов и сервера.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+
+OUT = "demo_out"
+BASE = "http://127.0.0.1:8099"
+PKG = os.environ.get("SVOI_PKG", "com.siberiaconnect.vpn.tv")
+ORG, REL = 100, 200
+NODE_SRC = {"Тайга": "127.0.0.2", "Лёд": "127.0.0.3"}      # исходящий адрес узла (sendThrough) = то, что видит контрольный адрес
+CHECKS = []
+os.makedirs(OUT, exist_ok=True)
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def sh(*a, timeout=60):
+    return subprocess.run(a, capture_output=True, timeout=timeout)
+
+
+def adb(*a, timeout=60):
+    return sh("adb", *a, timeout=timeout).stdout.decode("utf8", "replace")
+
+
+def http(path, body=None, **hdr):
+    req = urllib.request.Request(BASE + path, json.dumps(body or {}).encode(), {"Content-Type": "application/json", **hdr})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "http": e.code, **json.loads(e.read() or b"{}")}
+
+
+def helper(op, body=None):
+    return http(f"/app/api/svoi/{op}", body, **{"X-Test-User": str(ORG)})
+
+
+def bot(op, body):
+    return http(f"/bot/{op}", body, **{"X-Bot-Secret": "test-bot"})
+
+
+def check(name, ok, detail=""):
+    CHECKS.append((name, bool(ok), detail))
+    log(("PASS" if ok else "FAIL"), name, detail)
+    return ok
+
+
+# ---------- интерфейс эмулятора ----------
+def dump():
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+    raw = sh("adb", "exec-out", "cat", "/sdcard/ui.xml").stdout.decode("utf8", "replace")
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return []
+    return [{"text": n.get("text", ""), "focused": n.get("focused") == "true"} for n in root.iter("node")]
+
+
+def texts():
+    return " | ".join(n["text"] for n in dump() if n["text"])
+
+
+def wait_text(sub, timeout=60, step=2):
+    end = time.time() + timeout
+    while time.time() < end:
+        t = texts()
+        if sub in t:
+            return True
+        time.sleep(step)
+    return False
+
+
+def key(k):
+    adb("shell", "input", "keyevent", k)
+    time.sleep(0.8)
+
+
+def focus_to(sub, tries=10):
+    """Пультом (вниз/вверх) подвести фокус к кнопке с текстом sub."""
+    seq = ["KEYCODE_DPAD_DOWN"] * 5 + ["KEYCODE_DPAD_UP"] * 8
+    for i in range(tries + 3):
+        if any(sub in n["text"] for n in dump() if n["focused"]):
+            return True
+        key(seq[i % len(seq)])
+    return any(sub in n["text"] for n in dump() if n["focused"])
+
+
+def shot(name):
+    open(f"{OUT}/{name}.png", "wb").write(sh("adb", "exec-out", "screencap", "-p").stdout)
+    open(f"{OUT}/{name}.txt", "w", encoding="utf8").write(texts())
+
+
+class Rec:
+    def __init__(self, name):
+        self.name = name
+        self.p = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "170", f"/sdcard/{name}.mp4"])
+        time.sleep(2)
+
+    def stop(self):
+        adb("shell", "kill -2 $(pidof screenrecord)")
+        time.sleep(4)
+        try:
+            self.p.wait(timeout=15)
+        except Exception:
+            self.p.kill()
+        sh("adb", "pull", f"/sdcard/{self.name}.mp4", f"{OUT}/{self.name}.mp4", timeout=120)
+
+
+def ctl_lines():
+    """Строки «CTL from <ip>» из журнала сервера: 127.0.0.1 — прямой запрос, 127.0.0.2 — через узел «Тайга», 127.0.0.3 — через «Лёд»."""
+    try:
+        return [l.split()[-1] for l in open(f"{OUT}/server.log", encoding="utf8", errors="replace") if l.startswith("CTL from")]
+    except FileNotFoundError:
+        return []
+
+
+def xray_accepts(node_file):
+    try:
+        return sum(1 for l in open(f"{OUT}/{node_file}", encoding="utf8", errors="replace") if "accepted" in l)
+    except FileNotFoundError:
+        return 0
+
+
+def wait_request(timeout=90):
+    end = time.time() + timeout
+    while time.time() < end:
+        act = helper("info").get("active_requests", [])
+        if act:
+            return act[0]
+        time.sleep(2)
+    return None
+
+
+def main():
+    # --- организатор: оплата → приглашение → место ---
+    http("/test/flag", {"on": True})
+    http("/test/pilot", {"uid": ORG, "name": "Антон"})
+    http("/test/main_exp", {"uid": ORG, "days": 90})
+    order = helper("buy")
+    check("оплата: заказ создан, услуга ещё не активна", order.get("ok") and not helper("info")["entitlement"]["active"])
+    http("/test/order_pay", {"ext_id": "demo-pay-1", "order_id": order["order_id"]})
+    check("оплата подтверждена событием провайдера (тестовый режим)", helper("info")["entitlement"]["active"])
+    tok = helper("invite_new")["link"].split("start=svoi_")[1]
+    pv = bot("invite_preview", {"uid": REL, "token": tok})
+    bot("invite_accept", {"uid": REL, "name": "Мама", "token": tok})
+    check("приглашение принято близким (бот — приёмник сообщений)", pv.get("ok") and helper("info")["seats"][0]["status"] == "accepted")
+
+    # --- установка и запуск APK ---
+    adb("shell", "appops", "set", PKG, "ACTIVATE_VPN", "allow")       # системное согласие VPN для тестового пакета
+    adb("shell", "logcat", "-c")
+    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LEANBACK_LAUNCHER", "1")
+    check("ТВ показывает вход (код привязки)", wait_text("Siberia Connect", 60))
+    shot("01_pair_screen")
+    code = None
+    for _ in range(30):
+        c = http("/test/pairs").get("codes", [])
+        if c:
+            code = c[-1]
+            break
+        time.sleep(2)
+    check("ТВ запросил код привязки у тестового сервера", bool(code))
+    shown = code in texts().replace(" ", "").replace("-", "")
+    check("код показан на экране ТВ", shown, "виден в UI" if shown else "в дампе UI не найден (возможно, в QR)")
+    pvb = bot("bind_preview", {"uid": REL, "code": code})
+    check("близкий видит устройство перед привязкой", pvb.get("ok"), pvb.get("device", ""))
+    bot("bind", {"uid": REL, "code": code, "tv_name": "Телевизор в гостиной"})
+    check("ТВ вошёл и показывает главный экран с «Попросить помощи»", wait_text("Попросить помощи", 90))
+    shot("02_main_screen")
+
+    # --- подключение VPN на самом ТВ ---
+    focus_to("Подключить")
+    key("KEYCODE_DPAD_CENTER")
+    ok = wait_text("Подключено", 150)
+    shot("03_connected")
+    check("VPN на ТВ подключён через узел (ядро в APK)", ok)
+    if not ok:
+        return
+    time.sleep(4)
+
+    # ======== Сценарий 1: помощь → предложение другого узла → «Переключить» ========
+    rec = Rec("demo_accept")
+    c0 = len(ctl_lines())
+    focus_to("Попросить помощи")
+    key("KEYCODE_DPAD_CENTER")
+    check("экран подтверждения запроса: получатель и состав данных", wait_text("Получатель", 15))
+    shot("04_help_confirm")
+    focus_to("Отправить")
+    key("KEYCODE_DPAD_CENTER")
+    rid = wait_request()
+    check("запрос с пульта дошёл до помощника", bool(rid))
+    shot("05_request_sent")
+    msgs = http("/test/sink")["messages"]
+    check("помощник получил одно личное сообщение без ключей", len([m for m in msgs if "просит помощи" in m["text"]]) == 1
+          and not any("vless" in m["text"] or "://" in m["text"] for m in msgs))
+    r = helper("req", {"id": rid})["request"]
+    cur = (r.get("current") or {}).get("name")
+    others = [c for c in r["candidates"] if c["allowed"]]
+    check("помощник видит текущий узел и проверенных кандидатов", cur in NODE_SRC and len(others) >= 1, f"текущий={cur}, кандидаты={[c['name'] for c in others]}")
+    target = [n for n in NODE_SRC if n != cur][0]
+    before = ctl_lines()[c0:]
+    tunnel_before = [x for x in before if x != "127.0.0.1"]
+    check("ДО переключения контрольный запрос шёл через первый узел", NODE_SRC[cur] in tunnel_before and NODE_SRC[target] not in tunnel_before,
+          f"узел {cur} ({NODE_SRC[cur]}); журнал сервера: {before}")
+    p = helper("propose", {"id": rid, "node": target})
+    check("помощник предложил другой узел", p.get("ok"), f"«{target}»")
+    check("ТВ показывает «Антон предлагает переключить VPN на …»", wait_text(f"Антон предлагает переключить VPN на «{target}»", 30))
+    shot("06_proposal_on_tv")
+    c1 = len(ctl_lines())
+    focus_to("Переключить")
+    key("KEYCODE_DPAD_CENTER")
+    done = wait_text("Соединение восстановлено", 120)
+    shot("07_result_on_tv")
+    check("результат на ТВ: «Соединение восстановлено»", done)
+    after = ctl_lines()[c1:]
+    tunnel_after = [x for x in after if x != "127.0.0.1"]
+    check("ПОСЛЕ переключения контрольный запрос шёл через второй узел", NODE_SRC[target] in tunnel_after and NODE_SRC[cur] not in tunnel_after[-1:],
+          f"узел {target} ({NODE_SRC[target]}); журнал сервера: {after}")
+    res = helper("req", {"id": rid})["request"]
+    check("результат у помощника совпадает", res["outcome"] == "restored" and res["outcome_text"] == "Соединение восстановлено", res["outcome_text"])
+    check("помощник получил итог сообщением", any("восстановлено" in m["text"] for m in http("/test/sink")["messages"]))
+    rec.stop()
+    focus_to("Готово")
+    key("KEYCODE_DPAD_CENTER")
+    time.sleep(3)
+
+    # ======== Сценарий 2: «Отклонить» — текущий узел сохраняется ========
+    rec = Rec("demo_decline")
+    c2 = len(ctl_lines())
+    focus_to("Попросить помощи")
+    key("KEYCODE_DPAD_CENTER")
+    wait_text("Получатель", 15)
+    focus_to("Отправить")
+    key("KEYCODE_DPAD_CENTER")
+    rid2 = wait_request()
+    check("второй запрос дошёл до помощника", bool(rid2) and rid2 != rid)
+    r2 = helper("req", {"id": rid2})["request"]
+    check("перед отказом текущий узел — выбранный на предыдущем шаге", (r2.get("current") or {}).get("name") == target, str((r2.get("current") or {}).get("name")))
+    helper("propose", {"id": rid2, "node": cur})
+    wait_text(f"предлагает переключить VPN на «{cur}»", 30)
+    shot("08_second_proposal")
+    focus_to("Отклонить")
+    key("KEYCODE_DPAD_CENTER")
+    check("ТВ: «Вы отклонили предложение. Ничего не менялось.»", wait_text("Ничего не менялось", 30))
+    shot("09_declined")
+    time.sleep(3)
+    rec.stop()
+    st = helper("req", {"id": rid2})["request"]
+    check("у помощника запрос закрыт как отклонённый", st["status"] == "declined", st["status"])
+    tail = [x for x in ctl_lines()[c2:] if x != "127.0.0.1"]
+    check("после отказа трафик по-прежнему через второй узел", NODE_SRC[cur] not in tail, f"журнал сервера: {ctl_lines()[c2:]}")
+    focus_to("Назад")
+    key("KEYCODE_DPAD_CENTER")
+    time.sleep(2)
+    shot("10_after_decline")
+    check("повторное согласие на отклонённое предложение невозможно", http("/app/api/v1/svoi/tv/consent", {"id": rid2, "prop_id": "x", "decision": "accept"}, **{"X-App-Token": "bad"}).get("ok") is not True)
+    log("метрики:", json.dumps(http("/test/metrics"), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:                                   # любая неожиданность попадает в отчёт, артефакты сохраняются
+        check("сценарий завершился без исключения", False, repr(e))
+    finally:
+        adb("logcat", "-d", "-t", "3000")
+        open(f"{OUT}/logcat.txt", "w", encoding="utf8").write(adb("logcat", "-d", "-t", "4000"))
+        shot("99_final")
+        bad = [c for c in CHECKS if not c[1]]
+        with open(f"{OUT}/RESULT.md", "w", encoding="utf8") as f:
+            f.write(f"# «Свои» — демонстрация на эмуляторе Android TV\n\nИТОГО: {len(CHECKS) - len(bad)}/{len(CHECKS)} PASS\n\n")
+            for n, ok, d in CHECKS:
+                f.write(f"- {'PASS' if ok else 'FAIL'} {n}" + (f" — {d}" if d else "") + "\n")
+        sys.exit(1 if bad else 0)

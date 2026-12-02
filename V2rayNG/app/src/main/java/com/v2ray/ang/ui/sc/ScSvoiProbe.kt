@@ -25,9 +25,6 @@ import java.net.URL
  */
 object ScSvoiProbe {
     private const val BUDGET_MS = 12_000L
-    private val ctlUrls get() = listOf(ScActivity.PRIMARY_HOST, ScActivity.FALLBACK_HOST).filter { it.isNotBlank() }
-        .map { "https://$it/app/api/v1/svoi/ctl" }
-
     suspend fun probe(ctx: Context): ScSvoiProbeResult {
         val sub = ScVpn.ourSub() ?: return ScSvoiProbeResult(null, emptyList())
         val list = MmkvManager.decodeServerList(sub.guid)
@@ -70,13 +67,13 @@ object ScSvoiProbe {
         } finally { c.disconnect() }
     } catch (e: Exception) { null }
 
-    fun directEgress(): String? = ctlUrls.firstNotNullOfOrNull { egress(it, null) }
+    fun directEgress(): String? = ScEndpoints.directCtl().firstNotNullOfOrNull { egress(it, null) }
 
     /** Через локальный SOCKS ядра: если один адрес сервиса пошёл напрямую по правилам маршрутизации, пробуем второй. */
     fun tunnelEgress(direct: String?): String? {
         val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", SettingsManager.getSocksPort()))
         var last: String? = null
-        for (u in ctlUrls) {
+        for (u in ScEndpoints.tunnelCtl()) {
             val ip = egress(u, proxy) ?: continue
             if (ip != direct) return ip
             last = ip
