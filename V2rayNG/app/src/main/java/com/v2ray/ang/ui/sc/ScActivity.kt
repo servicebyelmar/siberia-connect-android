@@ -520,7 +520,7 @@ class ScActivity : ComponentActivity() {
         } else loadHome(dlUrl(intent) ?: startUrl())
         // ключ мог пропасть из списка при сбое хранилища — возвращаем сохранённый (сеть тут ни при чём)
         lifecycleScope.launch(Dispatchers.IO) { runCatching { restoreKeyIfMissing() } }
-        if (!hasSubNow() && secure.getString(PENDING_SUB, "").orEmpty().isNotEmpty()) { subLoad = "error"; subLoadErr = "Список серверов не загружен — ключ сохранён" }
+        if (!hasSubNow() && secure.getString(PENDING_SUB, "").orEmpty().isNotEmpty()) { subLoad = "error"; subLoadErr = "Список серверов не загружен" }
         // идёт 72-часовая блокировка — сразу показываем таймер
         if (ScSecureStore.lockUntil(this) > System.currentTimeMillis() && !hasSubNow()) openActivation()
         lifecycleScope.launch(Dispatchers.IO) { ensureGeoFiles() }
