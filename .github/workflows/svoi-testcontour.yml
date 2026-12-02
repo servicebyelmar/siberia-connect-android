@@ -1,9 +1,12 @@
 name: Svoi test contour
 
 # Тестовый TV APK «Свои» (адрес изолированного сервера прошит) + сценарий через интерфейс APK на эмуляторе Android TV.
-# Боевые адреса, бот и платежи не используются. Запуск только вручную.
+# Боевые адреса, бот и платежи не используются.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/svoi-tv-testcontour
 
 permissions:
   contents: read
