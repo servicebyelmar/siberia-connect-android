@@ -92,8 +92,8 @@ def key(k):
 
 def focus_to(sub, tries=10):
     """Пультом (вниз/вверх) подвести фокус к кнопке с текстом sub."""
-    seq = ["KEYCODE_DPAD_DOWN"] * 5 + ["KEYCODE_DPAD_UP"] * 8
-    for i in range(tries + 3):
+    seq = ["KEYCODE_DPAD_DOWN", "KEYCODE_DPAD_RIGHT", "KEYCODE_DPAD_UP", "KEYCODE_DPAD_LEFT"] * 4
+    for i in range(tries + 6):
         if any(sub in n["text"] for n in dump() if n["focused"]):
             return True
         key(seq[i % len(seq)])
@@ -254,8 +254,10 @@ def main():
     helper("propose", {"id": rid2, "node": cur})
     wait_text(f"предлагает переключить VPN на «{cur}»", 30)
     shot("08_second_proposal")
-    focus_to("Отклонить")
-    key("KEYCODE_DPAD_CENTER")
+    if focus_to("Отклонить"):               # OK нажимаем только когда фокус действительно на «Отклонить»
+        key("KEYCODE_DPAD_CENTER")
+    else:
+        check("фокус пультом доведён до «Отклонить»", False)
     check("ТВ: «Вы отклонили предложение. Ничего не менялось.»", wait_text("Ничего не менялось", 30))
     shot("09_declined")
     time.sleep(3)
