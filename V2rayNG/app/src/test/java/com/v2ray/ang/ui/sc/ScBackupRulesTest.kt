@@ -15,7 +15,7 @@ import javax.xml.parsers.DocumentBuilderFactory
  * НЕ заменяет проверку `bmgr`/переноса устройства на реальном телефоне (матрица T16).
  */
 class ScBackupRulesTest {
-    private enum class K { SECRET, SETTING }
+    private enum class K { SECRET, SETTING, BULK }
     private data class F(val domain: String, val path: String, val kind: K, val what: String)
 
     // Макет каталога данных (по инвентаризации исходников, отчёт 24). Новое хранилище, которого нет в макете, роняет охранный тест ниже.
@@ -37,6 +37,7 @@ class ScBackupRulesTest {
         F("root", "app_webview/Default/Local Storage/leveldb/000003.log", K.SECRET, "localStorage: sc_tok (токен сессии), sc_sub (ссылка подписки), sc_gdid, sc_hw"),
         F("root", "app_webview/Default/Cookies", K.SECRET, "cookie кабинета"),
         F("root", "app_webview/Default/IndexedDB/x", K.SECRET, "данные страницы"),
+        F("root", "app_assets/geoip.dat", K.BULK, "геобаза ≈23 МБ (скачивается заново)"), F("root", "app_assets/geosite.dat", K.BULK, "геобаза ≈2,3 МБ"),
     )
 
     private fun file(vararg c: String): File = c.map { File(it) }.first { it.exists() }
@@ -55,6 +56,14 @@ class ScBackupRulesTest {
     private val LEGACY get() = excludes(res("sc_backup_rules.xml"), null)
 
     @Test fun allThreePaths_haveIdenticalRules() { assertEquals(CLOUD, TRANSFER); assertEquals(CLOUD, LEGACY) }
+
+    @Test fun bulkGeoAssets_areExcluded_soTheBackupFitsTheAutoBackupQuota() {
+        // Прогон на эмуляторе: копия ≈26 МБ → «Size quota exceeded», резервная копия не создаётся вообще. Геобазы исключены во всех трёх путях.
+        for ((name, rules) in listOf("облачная копия" to CLOUD, "перенос устройства" to TRANSFER, "Android 6–11" to LEGACY)) {
+            val inBackup = LAYOUT.filter { it.kind == K.BULK && !isExcluded(rules, it) }
+            assertTrue(inBackup.isEmpty(), "$name: крупные файлы попали в копию: ${inBackup.map { it.path }}")
+        }
+    }
 
     @Test fun restoreOnAnotherDevice_carriesNoSecretsAndKeepsSettings() {
         for ((name, rules) in listOf("облачная копия (Android 12+)" to CLOUD, "перенос устройства" to TRANSFER, "Android 6–11" to LEGACY)) {

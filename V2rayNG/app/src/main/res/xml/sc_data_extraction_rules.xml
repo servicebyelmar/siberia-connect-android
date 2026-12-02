@@ -3,6 +3,7 @@
      (MMKV: SUB, SERVER_RAW, PROFILE_FULL_CONFIG, SERVER_AFF, MAIN), секрет команд и метки остановки (sc_cmd_auth, sc_stop_marks).
      ОСТАЮТСЯ намеренно: sc_app.xml, sc_netrules.xml, sc_dns.xml, MMKV SETTING и ASSET (настройки приложения и маршрутизации).
      Известный остаток: SETTING может содержать пользовательские pref_socks_username/password локального прокси (по умолчанию пусто). -->
+<!-- app_assets (geoip.dat ≈23 МБ + geosite.dat ≈2,3 МБ, скачиваются заново) исключён: иначе копия ≈26 МБ превышает квоту автокопии 25 МБ и не создаётся вовсе (bmgr: «Size quota exceeded»). -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="mmkv/MAIN" />
@@ -22,6 +23,7 @@
         <exclude domain="file" path="sc_cmd_auth.lock" />
         <exclude domain="sharedpref" path="sc_secure.xml" />
         <exclude domain="root" path="app_webview" />
+        <exclude domain="root" path="app_assets" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="mmkv/MAIN" />
@@ -41,5 +43,6 @@
         <exclude domain="file" path="sc_cmd_auth.lock" />
         <exclude domain="sharedpref" path="sc_secure.xml" />
         <exclude domain="root" path="app_webview" />
+        <exclude domain="root" path="app_assets" />
     </device-transfer>
 </data-extraction-rules>
