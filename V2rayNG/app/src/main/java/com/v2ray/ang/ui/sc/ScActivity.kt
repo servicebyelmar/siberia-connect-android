@@ -83,6 +83,7 @@ class ScActivity : ComponentActivity() {
     companion object {
         const val BRAND_BG = 0xFF0B0D10.toInt()
         const val PRIMARY_HOST = "sibirapp.duckdns.org"
+        private const val PENDING_SUB = "pending_sub_link"      // key_flow_v1: ссылка подписки, принятая, но ещё не загруженная
         const val FALLBACK_HOST = "sibir-cloud-api.ru:9443"
         const val PRIMARY_HOME = "https://$PRIMARY_HOST/app/?native=1"
         const val FALLBACK_HOME = "https://$FALLBACK_HOST/app/?native=1"
@@ -248,12 +249,39 @@ class ScActivity : ComponentActivity() {
             // 1.2.6: вход выполнен и без ссылки (подписка не активна) — статус покажет причину
             if (r.resultCode == RESULT_OK) {
                 lifecycleScope.launch(Dispatchers.IO) {
-                    if (!link.isNullOrEmpty()) runCatching { applySubAny(link) }
+                    // key_flow_v1: ключ принят — запоминаем ссылку подписки ДО загрузки (чтобы сбой сети не потерял ввод), показываем статус
+                    // «Загружаю…», при сбое — «Повторить» без повторного ввода ключа; серверы появляются сами, без перезапуска
+                    if (!link.isNullOrEmpty()) secure.edit().putString(PENDING_SUB, link).apply()
+                    val ok = if (!link.isNullOrEmpty()) loadSavedSub() else true
                     runOnUiThread { if (::web.isInitialized) web.reload() }   // onPageFinished → syncToken отдаст странице НОВЫЙ вход
-                    connectFlow()
+                    if (ok) connectFlow()
                 }
             }
         }
+
+    /** key_flow_v1: состояние загрузки подписки после ввода ключа: idle | loading | error. */
+    @Volatile private var subLoad = "idle"
+    @Volatile private var subLoadErr = ""
+    private fun setSubLoad(state: String, err: String = "") {
+        subLoad = state; subLoadErr = err
+        emit(JSONObject().put("type", "subLoad").put("state", state).put("error", err))
+    }
+
+    /** Загружает подписку по сохранённой (ожидающей или принятой) ссылке; true — серверы получены. */
+    private fun loadSavedSub(): Boolean {
+        val link = secure.getString(PENDING_SUB, "").orEmpty().ifEmpty { ScSecureStore.key(this) }
+        if (link.isEmpty() || !ScLock.isAllowedSubUrl(link)) {
+            setSubLoad("error", "Ключ не найден — введите его ещё раз"); return false
+        }
+        setSubLoad("loading")
+        val r = runCatching { applySubAny(link) }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "Нет связи") }
+        return if (r.optBoolean("ok")) {
+            secure.edit().remove(PENDING_SUB).apply()
+            setSubLoad("idle"); emit(r); true
+        } else {
+            setSubLoad("error", r.optString("error").ifEmpty { "Не удалось загрузить список серверов" }); false
+        }
+    }
 
     private fun openActivation() = runOnUiThread { activation.launch(ScActivationActivity.intent(this)) }
 
@@ -492,6 +520,7 @@ class ScActivity : ComponentActivity() {
         } else loadHome(dlUrl(intent) ?: startUrl())
         // ключ мог пропасть из списка при сбое хранилища — возвращаем сохранённый (сеть тут ни при чём)
         lifecycleScope.launch(Dispatchers.IO) { runCatching { restoreKeyIfMissing() } }
+        if (!hasSubNow() && secure.getString(PENDING_SUB, "").orEmpty().isNotEmpty()) { subLoad = "error"; subLoadErr = "Список серверов не загружен — ключ сохранён" }
         // идёт 72-часовая блокировка — сразу показываем таймер
         if (ScSecureStore.lockUntil(this) > System.currentTimeMillis() && !hasSubNow()) openActivation()
         lifecycleScope.launch(Dispatchers.IO) { ensureGeoFiles() }
@@ -1333,6 +1362,19 @@ class ScActivity : ComponentActivity() {
                     JSONObject().put("type", "sub").put("ok", false).put("error", e.message ?: "Ошибка")
                 }
                 emit(r)
+            }
+        }
+
+        /** key_flow_v1: {state: idle|loading|error, error} — загрузка подписки после ввода ключа */
+        @JavascriptInterface
+        fun subStatus(): String { if (!bridgeOk()) return ""; return JSONObject().put("state", subLoad).put("error", subLoadErr).toString() }
+
+        /** key_flow_v1: «Повторить» — снова загрузить подписку по сохранённому ключу и подключиться */
+        @JavascriptInterface
+        fun retrySub() {
+            if (!bridgeOk()) return
+            lifecycleScope.launch(Dispatchers.IO) {
+                if (loadSavedSub()) { runOnUiThread { if (::web.isInitialized) web.reload() }; connectFlow() }
             }
         }
 

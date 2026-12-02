@@ -246,7 +246,7 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){retu
 function plural(n,a,b,c){ var m=n%10,h=n%100; return (m===1&&h!==11)?a:(m>=2&&m<=4&&(h<10||h>=20))?b:c; }
 
 var S = { state:'off', err:'', since:0, off:0, nodes:[], auto:null, autoOn:false, sel:null, act:null, live:null,
-          tab:'home', sub:'', open:{}, lockUntil:0, switching:0, connAt:0, acct:'', incident:'', me:null, pingBusy:false, pingAt:0, build:null };
+          tab:'home', sub:'', subLoad:'idle', subErr:'', open:{}, lockUntil:0, switching:0, connAt:0, acct:'', incident:'', me:null, pingBusy:false, pingAt:0, build:null };
 
 /* ───────── узлы: страна по данным узла (флаг в названии), название ───────── */
 var CC = {NL:'Нидерланды',FI:'Финляндия',RU:'Россия',KZ:'Казахстан',DE:'Германия',SE:'Швеция',LV:'Латвия',AT:'Австрия',US:'США',LT:'Литва',
@@ -332,7 +332,13 @@ function renderHome(){
   $('cta').setAttribute('aria-label',act); $('cap').textContent=act;
   $('stage').setAttribute('data-s',s);
   var sr=$('srvRow'), live=(s==='on'||S.switching)?liveNode():null, h, label;
-  if(!S.nodes.length){
+  if(!S.nodes.length && S.subLoad==='loading'){
+    h='<span class="ico24"><svg><use href="#i-globe"/></svg></span><div class="t"><b>Загружаю серверы…</b><span>Ключ принят, подписка загружается</span></div>';
+    label='Загрузка серверов';
+  } else if(!S.nodes.length && S.subLoad==='error'){
+    h='<span class="ico24"><svg><use href="#i-globe"/></svg></span><div class="t"><b>Серверы не загружены</b><span>Нажмите «Повторить» ниже</span></div>';
+    label='Серверы не загружены';
+  } else if(!S.nodes.length){
     h='<span class="ico24"><svg><use href="#i-globe"/></svg></span><div class="t"><b>Серверов пока нет</b><span>Откройте список серверов</span></div>';
     label='Серверов нет';
   } else if(live){
@@ -349,7 +355,11 @@ function renderHome(){
   sr.innerHTML=h+'<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>';
   sr.setAttribute('aria-label','Выбор сервера. '+label);
   var a=S.acct, nh='';
-  if(nat('loggedIn')===false && !nat('hasSub')){
+  if(S.subLoad==='loading' && !S.nodes.length){
+    nh='<div class="notice"><b>Загружаю подписку и список серверов…</b>Ключ принят. Это займёт несколько секунд — оставайтесь на экране, вводить ничего не нужно.</div>';
+  } else if(S.subLoad==='error' && !S.nodes.length){
+    nh='<div class="notice"><b>Не удалось загрузить серверы</b>'+esc(S.subErr||'Нет связи с сервером')+'. Ключ сохранён — вводить его заново не нужно.<div class="acts"><button class="btn small" type="button" data-a="retrySub">Повторить</button></div></div>';
+  } else if(nat('loggedIn')===false && !nat('hasSub')){
     nh='<div class="notice"><b>Нужен вход</b>Войдите или введите ключ — без него подключиться нельзя.<div class="acts"><button class="btn small" type="button" data-a="redeem">Ввести ключ или код</button><button class="btn small ghost" type="button" data-a="cab-profile">Войти через кабинет</button></div></div>';
   } else if(a==='expired'){
     nh='<div class="notice"><b>Подписка закончилась</b>Продлите доступ, чтобы снова подключаться.<div class="acts"><button class="btn small" type="button" data-a="cab-plans">Тарифы и оплата</button></div></div>';
@@ -372,7 +382,7 @@ function onPower(){
   if(S.state==='on'||S.state==='connecting'){ S.switching=0; nat('disconnect'); setState('off'); return; }
   startConnect();
 }
-function startConnect(){ S.err=''; nat('haptic'); setState('connecting'); nat('connect'); }
+function startConnect(){ if(S.subLoad==='loading' && !S.nodes.length){ toast('Загружаю список серверов — одну секунду'); return; } S.err=''; nat('haptic'); setState('connecting'); nat('connect'); }
 
 /* ───────── серверы ───────── */
 function groupNodes(){
@@ -381,6 +391,7 @@ function groupNodes(){
   return order.map(function(k){return map[k];});
 }
 function detail(n){ var p=[]; if(n.note) p.push(n.note); var t=msText(n.ping); if(t) p.push(t); return p.join(' · '); }
+function nodeLabel(n){ return [n.title,n.note].filter(Boolean).join(' – '); }
 function nodeRow(n, inGroup){
   var isLive=S.live===n.guid && (S.state==='on'||S.switching);
   var cls='row'+((!S.autoOn&&n.selected)?' sel':'')+(n.available?'':' off');
@@ -402,7 +413,7 @@ function countryRow(g){
   var sel=!S.autoOn&&g.nodes.some(function(n){return n.selected;});
   var hasLive=on&&g.nodes.some(function(n){return n.guid===S.live;});
   var cur=hasLive?byGuid(S.live):(sel?g.nodes.filter(function(n){return n.selected;})[0]:b);
-  var sub=g.nodes.length>1?('Лучший из '+g.nodes.length+(cur&&cur.ping>0?' · '+msText(cur.ping):'')):detail(g.nodes[0]);
+  var sub=g.nodes.length>1?('Лучший из '+g.nodes.length+(cur&&cur.ping>0?' · '+msText(cur.ping):'')):[nodeLabel(g.nodes[0]),msText(g.nodes[0].ping)].filter(Boolean).join(' · ');
   if(!g.nodes.some(function(n){return n.available;})) sub='Сейчас занят'+(sub?' · '+sub:'');
   return '<button type="button" class="row'+(sel?' sel':'')+(b&&b.available?'':' off')+'" data-pick="'+esc(b?b.guid:'')+'" role="radio" aria-checked="'+(sel?'true':'false')+'">'
     +flagImg(g.cc)+'<div class="t"><b>'+esc(g.country)+'</b>'+(sub?'<span>'+esc(sub)+'</span>':'')+'</div>'
@@ -660,6 +671,7 @@ window.scNative=function(ev){
     case 'pings': S.pingBusy=false; loadServers(); renderAll(); break;
     case 'incident': S.incident=ev.code||''; renderHome(); break;
     case 'account': S.acct=ev.state||''; renderAll(); break;
+    case 'subLoad': S.subLoad=ev.state||'idle'; S.subErr=ev.error||''; loadServers(); renderAll(); break;
     case 'sub': S.acct=''; loadServers(); renderAll(); if(S.silentSub){ S.silentSub=false; break; } toast(ev.ok?'Подписка обновлена: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов'):(ev.error||'Не удалось обновить подписку')); break;
     case 'apps': if(appsState){ appsState.loading=false; if(ev.error) appsState.error=ev.error; else { appsState.on=!!ev.on; appsState.list=ev.list||[]; } renderApps(); } break;
   }
@@ -689,6 +701,7 @@ document.addEventListener('click',function(e){
       apiPost('v1/devdel',{id:t.getAttribute('data-id'),did:nat('deviceId')||''},function(r){ if(r&&r.devices) KS.acc=r; toast(r&&r.ok?'Устройство отключено':((r&&r.error)||'Не получилось')); renderSettings(); });
       break;
     case 'redeem': nat('redeemDialog'); break;
+    case 'retrySub': S.subLoad='loading'; S.subErr=''; renderAll(); nat('retrySub'); break;
     case 'refreshSub': refreshSub(); break;
     case 'close': closeSheet(); break;
     case 'logoutGo': closeSheet(); nat('logout'); break;
@@ -746,6 +759,7 @@ window.__ice={level:level,bars:bars,S:S};   // для проверок на ст
 (function init(){
   navH();
   S.build=natJSON('buildInfo',null); S.acct=nat('account')||'';
+  var ssub=natJSON('subStatus',null); if(ssub){ S.subLoad=ssub.state||'idle'; S.subErr=ssub.error||''; }
   loadServers();
   var v=nat('vpnState'); if(v===undefined){ var r=nat('isRunning'); v=r?'on':'off'; }
   S.state=v||'off'; if(S.state==='on'){ readStats(); confirmLive(); }
