@@ -197,18 +197,19 @@ jobs:
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew assemblePlaystoreMobileRelease assemblePlaystoreTvRelease assemblePlaystoreIcetestRelease -PscVersionCode=${{ inputs.sc_version_code }} -PscVersionName=${{ inputs.sc_version_name }} -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
+        ./gradlew assemblePlaystoreMobileRelease -PscVersionCode=${{ inputs.sc_version_code }} -PscVersionName=${{ inputs.sc_version_name }} -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
     
-    - name: Publish release APK (release/android-* branches)
-      if: ${{ success() && startsWith(github.ref, 'refs/heads/release/android-') }}
-      env:
-        GH_TOKEN: ${{ github.token }}
+    - name: Hand over signed APK to a branch (NOT a GitHub release)
+      if: ${{ success() }}
       run: |
-        APK=$(ls ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/SiberiaConnect_*_universal.apk | grep -v -e TV_ -e Test_ | head -n1)
-        VER=$(basename "$APK" | sed -E 's/SiberiaConnect_(.+)_universal\.apk/\1/')
-        mkdir -p pub && cp "$APK" pub/ && (cd pub && zip -q universal-apk.zip "$(basename "$APK")")
-        TAG="android-v${VER}-${GITHUB_RUN_NUMBER}"
-        gh release create "$TAG" pub/universal-apk.zip "$APK" --target "$GITHUB_SHA" --prerelease --title "Android ${VER} (сборка ${GITHUB_RUN_NUMBER})" --notes "Автосборка ветки ${GITHUB_REF_NAME}, коммит ${GITHUB_SHA}"
+        APK=$(ls ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/SiberiaConnect_*_universal.apk | head -n1)
+        cd ${{ github.workspace }}
+        git config user.name ci-bot; git config user.email ci@example.invalid
+        git checkout -q --orphan signed-apk-${GITHUB_RUN_NUMBER}
+        git rm -rf -q --cached . >/dev/null 2>&1 || true
+        mkdir -p signed && cp "$APK" signed/ && (cd signed && sha256sum *.apk > SHA256SUMS.txt) && echo "$GITHUB_SHA" > signed/COMMIT.txt
+        git add -f signed && git commit -q -m "signed 1.6.0 universal from ${GITHUB_SHA}"
+        git push origin HEAD:refs/heads/signed-apk-${GITHUB_RUN_NUMBER}
 
     - name: Upload arm64-v8a APK
       uses: actions/upload-artifact@v7
