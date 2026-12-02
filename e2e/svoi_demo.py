@@ -92,12 +92,20 @@ def key(k):
 
 def focus_to(sub, tries=10):
     """Пультом (вниз/вверх) подвести фокус к кнопке с текстом sub."""
-    seq = ["KEYCODE_DPAD_DOWN", "KEYCODE_DPAD_RIGHT", "KEYCODE_DPAD_UP", "KEYCODE_DPAD_LEFT"] * 4
-    for i in range(tries + 6):
+    seq = (["KEYCODE_DPAD_DOWN"] * 4 + ["KEYCODE_DPAD_RIGHT"] + ["KEYCODE_DPAD_UP"] * 5 + ["KEYCODE_DPAD_LEFT"]) * 2
+    for i in range(len(seq) + 1):
         if any(sub in n["text"] for n in dump() if n["focused"]):
             return True
         key(seq[i % len(seq)])
     return any(sub in n["text"] for n in dump() if n["focused"])
+
+
+def click(sub):
+    """OK нажимаем только когда фокус пультом доведён до нужной кнопки; иначе сценарий останавливается (никаких случайных нажатий)."""
+    if not focus_to(sub):
+        check(f"фокус пультом доведён до «{sub}»", False, texts())
+        raise RuntimeError(f"нет фокуса на «{sub}»")
+    key("KEYCODE_DPAD_CENTER")
 
 
 def shot(name):
@@ -183,8 +191,7 @@ def main():
     shot("02_main_screen")
 
     # --- подключение VPN на самом ТВ ---
-    focus_to("Подключить")
-    key("KEYCODE_DPAD_CENTER")
+    click("Подключить")
     ok = wait_text("Подключено", 150)
     shot("03_connected")
     check("VPN на ТВ подключён через узел (ядро в APK)", ok)
@@ -196,12 +203,10 @@ def main():
     # ======== Сценарий 1: помощь → предложение другого узла → «Переключить» ========
     rec = Rec("demo_accept")
     c0 = len(ctl_lines())
-    focus_to("Попросить помощи")
-    key("KEYCODE_DPAD_CENTER")
+    click("Попросить помощи")
     check("экран подтверждения запроса: получатель и состав данных", wait_text("Получатель", 15))
     shot("04_help_confirm")
-    focus_to("Отправить")
-    key("KEYCODE_DPAD_CENTER")
+    click("Отправить")
     rid = wait_request()
     check("запрос с пульта дошёл до помощника", bool(rid))
     shot("05_request_sent")
@@ -222,8 +227,7 @@ def main():
     check("ТВ показывает «Антон предлагает переключить VPN на …»", wait_text(f"Антон предлагает переключить VPN на «{target}»", 30))
     shot("06_proposal_on_tv")
     c1 = len(ctl_lines())
-    focus_to("Переключить")
-    key("KEYCODE_DPAD_CENTER")
+    click("Переключить")
     done = wait_text("Соединение восстановлено", 120)
     shot("07_result_on_tv")
     check("результат на ТВ: «Соединение восстановлено»", done)
@@ -235,18 +239,15 @@ def main():
     check("результат у помощника совпадает", res["outcome"] == "restored" and res["outcome_text"] == "Соединение восстановлено", res["outcome_text"])
     check("помощник получил итог сообщением", any("восстановлено" in m["text"] for m in http("/test/sink")["messages"]))
     rec.stop()
-    focus_to("Готово")
-    key("KEYCODE_DPAD_CENTER")
+    click("Готово")
     time.sleep(3)
 
     # ======== Сценарий 2: «Отклонить» — текущий узел сохраняется ========
     rec = Rec("demo_decline")
     c2 = len(ctl_lines())
-    focus_to("Попросить помощи")
-    key("KEYCODE_DPAD_CENTER")
+    click("Попросить помощи")
     wait_text("Получатель", 15)
-    focus_to("Отправить")
-    key("KEYCODE_DPAD_CENTER")
+    click("Отправить")
     rid2 = wait_request()
     check("второй запрос дошёл до помощника", bool(rid2) and rid2 != rid)
     r2 = helper("req", {"id": rid2})["request"]
@@ -254,10 +255,7 @@ def main():
     helper("propose", {"id": rid2, "node": cur})
     wait_text(f"предлагает переключить VPN на «{cur}»", 30)
     shot("08_second_proposal")
-    if focus_to("Отклонить"):               # OK нажимаем только когда фокус действительно на «Отклонить»
-        key("KEYCODE_DPAD_CENTER")
-    else:
-        check("фокус пультом доведён до «Отклонить»", False)
+    click("Отклонить")
     check("ТВ: «Вы отклонили предложение. Ничего не менялось.»", wait_text("Ничего не менялось", 30))
     shot("09_declined")
     time.sleep(3)
@@ -266,8 +264,7 @@ def main():
     check("у помощника запрос закрыт как отклонённый", st["status"] == "declined", st["status"])
     tail = [x for x in ctl_lines()[c2:] if x != "127.0.0.1"]
     check("после отказа трафик по-прежнему через второй узел", NODE_SRC[cur] not in tail, f"журнал сервера: {ctl_lines()[c2:]}")
-    focus_to("Назад")
-    key("KEYCODE_DPAD_CENTER")
+    click("Назад")
     time.sleep(2)
     shot("10_after_decline")
     check("повторное согласие на отклонённое предложение невозможно", http("/app/api/v1/svoi/tv/consent", {"id": rid2, "prop_id": "x", "decision": "accept"}, **{"X-App-Token": "bad"}).get("ok") is not True)
