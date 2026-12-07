@@ -722,7 +722,7 @@ function loadBonus(){ BS.busy=true; apiX('ref',{},function(r){ BS.busy=false; BS
 function bonusHtml(){
   var r=BS.ref, h='<h2 style="margin-top:.5rem">Пригласить друга</h2><div class="card"><div class="kpad">';
   if(!r) h+='<p class="note" style="margin:0">'+(BS.busy?'Загружаю…':'Не удалось загрузить — попробуйте позже')+'</p>';
-  else h+='<p class="note" style="margin:0 0 .5rem">Друг получит пробные '+((S.me&&S.me.traffic&&S.me.traffic.limit_gb)||3)+' ГБ без срока, а вы — +'+(r.bonus|0)+' '+plural(r.bonus|0,'день','дня','дней')+', когда он оформит подписку.</p>'
+  else h+='<p class="note" style="margin:0 0 .5rem">'+esc(r.note||('Друг получит 3 ГБ бесплатно без срока, а вы — +'+(r.ref_gb||2)+' ГБ к пробному за каждого подключившегося друга и +'+(r.bonus|0)+' '+plural(r.bonus|0,'день','дня','дней')+', когда он оформит подписку.'))+'</p>'
     +'<div class="kbox" style="margin:0 0 .6rem">'+esc(r.link)+'</div><div class="acts"><button type="button" class="btn small" data-a="refcopy">Скопировать ссылку</button></div>';
   h+='</div></div><h2>Промокод</h2><div class="card"><div class="kpad"><input class="inp" id="promo" placeholder="Введите промокод" autocomplete="off" autocapitalize="characters">'
     +'<div class="acts" style="margin-top:.6rem"><button type="button" class="btn small" data-a="promoGo">Активировать</button></div>'
