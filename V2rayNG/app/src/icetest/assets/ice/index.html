@@ -108,6 +108,22 @@ h2{font-size:1rem;font-weight:700;color:var(--mut);margin:1.5rem 0 .5rem}
 .grp.open>.row .chev{transform:rotate(90deg)}
 .nodes .row{padding-left:calc(var(--gut) + 24px + .75rem)}
 .note{margin:.75rem 0 0;color:var(--mut);font-size:.92rem}
+/* native_v170: экраны подписки, тарифов, бонусов, календаря и поддержки — внутри приложения */
+.tg{margin:.9rem auto 0;width:100%;max-width:26rem;padding:.75rem .9rem;border-radius:var(--r);background:var(--panel);border:1px solid var(--line);text-align:left}
+.tg[hidden]{display:none}
+.tg .tgt{display:flex;justify-content:space-between;gap:.6rem;align-items:baseline}.tg .tgt b{font-size:.95rem}.tg .tgt span{color:var(--mut);font-size:.82rem;white-space:nowrap}
+.gbar{height:6px;border-radius:6px;background:rgba(255,255,255,.08);margin:.55rem 0 .45rem;overflow:hidden}.gbar i{display:block;height:100%;border-radius:6px;background:var(--ice)}
+.gbar.warn i{background:#f5a524}.tg small{color:var(--mut);font-size:.82rem}
+.kv{display:flex;justify-content:space-between;gap:1rem;padding:.8rem var(--gut);border-top:1px solid var(--line)}.kv:first-child{border-top:0}.kv span{color:var(--mut)}.kv b{text-align:right}
+.seg{display:flex;gap:.4rem;padding:.25rem;border-radius:12px;background:var(--panel2);margin-bottom:.75rem}.seg button{flex:1;min-height:2.5rem;border-radius:9px;font-weight:600;color:var(--mut)}.seg button.on{background:var(--panel);color:var(--tx);border:1px solid var(--line)}
+.plan{display:flex;justify-content:space-between;align-items:center;width:100%;padding:.85rem var(--gut);border-top:1px solid var(--line);text-align:left}.plan:first-child{border-top:0}
+.plan.on{background:rgba(125,211,252,.08)}.plan .t b{display:block}.plan .t span{color:var(--mut);font-size:.85rem}.plan .pr{font-weight:700;white-space:nowrap}.plan .pr s{color:var(--mut);font-weight:400;margin-right:.35rem}
+.stack{display:flex;flex-direction:column;gap:.5rem;margin-top:.75rem}.stack .btn{width:100%}
+.agrid{display:grid;grid-template-columns:repeat(7,1fr);gap:.35rem;padding:var(--gut)}.agrid button{aspect-ratio:1;border-radius:9px;background:var(--panel2);color:var(--mut);font-weight:600;font-size:.85rem}
+.agrid button.opened{background:rgba(125,211,252,.18);color:var(--tx)}.agrid button.today{background:var(--ice);color:#04121f}.agrid button.missed{opacity:.35}
+.chat{display:flex;flex-direction:column;gap:.45rem;padding:var(--gut);max-height:50vh;overflow-y:auto}.cm{max-width:85%;padding:.55rem .75rem;border-radius:12px;background:var(--panel2);font-size:.92rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.cm.me{align-self:flex-end;background:rgba(125,211,252,.16)}.cm small{display:block;color:var(--mut);font-size:.75rem;margin-top:.2rem}
+.ta{width:100%;min-height:5.5rem;resize:vertical}
 /* ny_v1: новогодний режим (флаг с сервера /app/season.json) */
 #ny-snow{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
 #ny-snow i{position:absolute;top:-12px;border-radius:50%;background:#fff;filter:blur(.4px);animation:nyfall linear infinite}
@@ -217,6 +233,7 @@ ol.rules li{margin:.2rem 0}
       </div>
       <div class="cap" id="cap">Подключиться</div>
       <div id="notice"></div>
+      <button class="tg" id="tgauge" type="button" hidden></button>
       <button class="nychip" id="nyChip" type="button" hidden>🎄 <span id="nyChipT">Окошко адвент-календаря ждёт</span></button>
       <button class="srv" id="srvRow" type="button"></button>
     </div>
@@ -476,7 +493,8 @@ function splitExplain(i){
 function subHead(title){ return '<div class="subhead"><button type="button" class="back" data-r="back" aria-label="Назад">‹</button><h1>'+esc(title)+'</h1></div>'; }
 function renderSettings(){
   var el=$('s-settings'), me=S.me||{}, i=splitInfo(), h='';
-  var st=me.status==='active'?'Доступ до '+(me.until||'—'):me.status==='expired'?'Подписка закончилась':(S.acct==='expired'?'Подписка закончилась':(me.status?'Нет активной подписки':(nat('hasSub')?'Ключ установлен':'Ключа нет')));
+  var trf=me.traffic&&me.traffic.limited&&me.traffic.total?me.traffic:null;
+  var st=trf&&(me.status==='active'||trf.exhausted)?(trf.exhausted?'Пробные '+gbf(trf.limit_gb)+' ГБ закончились':'Пробный · '+gbf(trf.used_gb)+' из '+gbf(trf.limit_gb)+' ГБ'):me.status==='active'?'Доступ до '+(me.until||'—'):me.status==='expired'?'Подписка закончилась':(S.acct==='expired'?'Подписка закончилась':(me.status?'Нет активной подписки':(nat('hasSub')?'Ключ установлен':'Ключа нет')));
   if(S.sub==='smart'){
     var on=i.mode==='smart';
     h=subHead('Умное разделение')
@@ -497,9 +515,20 @@ function renderSettings(){
      +row('logout','Выйти из аккаунта','Ключ и серверы будут удалены с этого телефона',CH,'danger')+'</div>';
   } else if(S.sub==='key'){
     h=subHead('Ключ и устройства')+keyHtml();
+  } else if(S.sub==='acct'){
+    h=subHead('Срок и трафик')+acctHtml();
+  } else if(S.sub==='plans'){
+    h=subHead('Тарифы и оплата')+plansHtml();
+  } else if(S.sub==='bonus'){
+    h=subHead('Бонусы и друзья')+bonusHtml();
+  } else if(S.sub==='advent'){
+    h=subHead('Адвент-календарь')+adventHtml();
+  } else if(S.sub==='chat'){
+    h=subHead('Поддержка')+chatHtml();
   } else if(S.sub==='support'){
     h=subHead('Поддержка')+'<div class="card">'
-     +row('support','Написать в поддержку','Ответим в приложении',CH)
+     +row('support','Написать в поддержку','Ответим здесь, в приложении',CH)
+     +row('supportTg','Поддержка в Telegram','@SibirHelpBot — обычно быстрее',CH)
      +row('channel','Наш канал','Новости и статус серверов',CH)
      +row('terms','Соглашение и конфиденциальность','',CH)+'</div>';
   } else if(S.sub==='adv'){
@@ -566,7 +595,7 @@ function ask(){
   if(!tok) return;
   var ctl=window.AbortController?new AbortController():null, tm=setTimeout(function(){ctl&&ctl.abort();},9000);
   fetch('/app/api/me',{cache:'no-store',signal:ctl?ctl.signal:undefined,headers:{'X-App-Token':tok,'Content-Type':'application/json'}})
-    .then(function(r){return r.json();}).then(function(d){ if(d&&d.ok!==false){ S.me={name:d.name,status:d.status,until:d.until,channel:d.channel}; if(S.tab==='settings') renderSettings(); } })
+    .then(function(r){return r.json();}).then(function(d){ if(d&&d.ok!==false){ S.me=d; S.meAt=Date.now(); renderGauge(); if(S.tab==='settings') renderSettings(); } })
     .catch(function(){}).then(function(){clearTimeout(tm);});
 }
 function setSplit(mode){
@@ -589,18 +618,19 @@ function onRow(k){
     case 'always': case 'vpnset': nat('vpnSettings'); break;
     case 'adv': nat('advanced'); break;
     case 'apps': openApps(); break;
-    case 'acct': nat('openCabinet','stats'); break;
+    case 'acct': S.sub='acct'; renderSettings(); window.scrollTo(0,0); ask(); loadAcc(); break;
     case 'copykey': var u=nat('subUrl'); if(u){ nat('copyText',u); toast('Ключ скопирован'); } else { toast('Ключа нет — введите ключ или код'); } break;
-    case 'plans': nat('openCabinet','plans'); break;
+    case 'plans': openPlans(); break;
     case 'redeem': nat('redeemDialog'); break;
     case 'refreshSub': refreshSub(); break;
     case 'key': S.sub='key'; KS.show=false; renderSettings(); window.scrollTo(0,0); loadAcc(); break;
-    case 'bonus': nat('openCabinet','bonus'); break;
-    case 'advent': nat('openCabinet','advent'); break;
+    case 'bonus': S.sub='bonus'; renderSettings(); window.scrollTo(0,0); loadBonus(); break;
+    case 'advent': openAdvent(); break;
     case 'tg': nat('linkTelegram'); break;
     case 'tv': openTv(); break;
     case 'logout': openLogout(); break;
-    case 'support': nat('openCabinet','support'); break;
+    case 'support': S.sub='chat'; renderSettings(); window.scrollTo(0,0); loadChat(); break;
+    case 'supportTg': nat('openExternal','https://t.me/SibirHelpBot'); break;
     case 'channel': nat('openExternal',(S.me&&S.me.channel)||'https://t.me/sibirconnect'); break;
     case 'terms': nat('openExternal','https://sibir-cloud-api.site/terms'); break;
   }
@@ -618,6 +648,120 @@ function refreshSub(){
   var u=nat('subUrl');
   if(!u){ toast('Ключа нет — введите ключ или код'); nat('redeemDialog'); return; }
   toast('Обновляю подписку…'); nat('setSub',u);
+}
+
+/* ───────── native_v170: подписка, тарифы, бонусы, календарь, поддержка — без мини-приложения ───────── */
+function gbf(x){ x=+x||0; return (x>=10?String(Math.round(x)):String(Math.round(x*10)/10)).replace('.',','); }
+function rub(n){ return String(Math.round(+n||0)).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' ₽'; }
+function apiX(act, body, cb){ var b=body||{}; b.act=act; apiPost('x', b, cb); }
+function renderGauge(){
+  var g=$('tgauge'); if(!g) return;
+  var me=S.me||{}, t=me.traffic;
+  if(!t||!t.limited||!t.total||(me.status!=='active'&&!t.exhausted)){ g.hidden=true; return; }
+  var pct=Math.max(2,Math.min(100,t.pct||0)), warn=t.exhausted||(t.pct||0)>=80;
+  g.innerHTML='<div class="tgt"><b>'+(t.exhausted?'Пробные '+gbf(t.limit_gb)+' ГБ закончились':'Пробный: '+gbf(t.used_gb)+' из '+gbf(t.limit_gb)+' ГБ')+'</b><span>'+(t.exhausted?'':'без срока')+'</span></div>'
+    +'<div class="gbar'+(warn?' warn':'')+'"><i style="width:'+pct+'%"></i></div>'
+    +'<small>'+(t.exhausted?'Оформите подписку — ключ тот же, трафик без лимита':(t.sleep?'Пробный на паузе — подключитесь, чтобы продолжить':'Осталось '+gbf(t.left_gb)+' ГБ · без ограничения по времени'))+'</small>';
+  g.setAttribute('aria-label',t.exhausted?'Пробный трафик закончился':'Пробный трафик: израсходовано '+gbf(t.used_gb)+' из '+gbf(t.limit_gb)+' гигабайт');
+  g.hidden=false;
+}
+function acctHtml(){
+  var me=S.me, a=KS.acc, d=(a&&a.devices)||{}, h='';
+  if(!me) return '<div class="card"><div class="kpad note">Загружаю…</div></div>';
+  var t=me.traffic&&me.traffic.limited&&me.traffic.total?me.traffic:null;
+  h+='<div class="card">';
+  if(t&&(me.status==='active'||t.exhausted)){
+    h+='<div class="kv"><span>Доступ</span><b>'+(t.exhausted?'Пробный трафик закончился':'Пробный · без срока')+'</b></div>'
+      +'<div class="kv"><span>Трафик</span><b>'+gbf(t.used_gb)+' из '+gbf(t.limit_gb)+' ГБ</b></div>'
+      +'<div class="kpad" style="padding-top:0"><div class="gbar'+((t.pct||0)>=80||t.exhausted?' warn':'')+'"><i style="width:'+Math.max(2,Math.min(100,t.pct||0))+'%"></i></div>'
+      +'<p class="note" style="margin:.2rem 0 0">'+(t.exhausted?'С подпиской трафик без лимита, ключ останется тем же.':'Осталось '+gbf(t.left_gb)+' ГБ. Пробный не сгорает по времени — пользуйтесь, когда удобно.')+'</p></div>';
+  } else if(me.status==='active'){
+    h+='<div class="kv"><span>Доступ</span><b>до '+esc(String(me.until||'—').split(' ')[0])+'</b></div>'
+      +'<div class="kv"><span>Осталось</span><b>'+(me.days_left|0)+' '+plural(me.days_left|0,'день','дня','дней')+'</b></div>'
+      +'<div class="kv"><span>Тариф</span><b>'+(me.family?'Семья':'Для себя')+'</b></div>';
+  } else {
+    h+='<div class="kv"><span>Доступ</span><b>'+(me.status==='expired'?'Подписка закончилась':me.status==='blocked'?'Приостановлен':'Нет подписки')+'</b></div>';
+  }
+  h+='<div class="kv"><span>Устройства</span><b>'+(d.limit?(d.used||0)+' из '+d.limit:(me.devices&&me.devices.limit?(me.devices.registered!=null?me.devices.registered+' из ':'до ')+me.devices.limit:'—'))+'</b></div></div>';
+  h+='<div class="stack"><button type="button" class="btn" data-a="goPlans">'+(me.status==='active'&&!t?'Продлить':'Выбрать тариф')+'</button>'
+    +'<button type="button" class="btn ghost" data-a="goKey">Ключ и устройства</button></div>';
+  return h;
+}
+var PL={mode:'self',code:'',busy:false,err:''};
+function openPlans(){ S.sub='plans'; PL.err=''; if(S.me&&S.me.family) PL.mode='family'; renderSettings(); window.scrollTo(0,0); if(!S.me||Date.now()-(S.meAt||0)>60000) ask(); }
+function plansHtml(){
+  var me=S.me; if(!me) return '<div class="card"><div class="kpad note">Загружаю тарифы…</div></div>';
+  var list=(PL.mode==='family'?me.family_plans:me.plans)||[];
+  if(!PL.code||!list.some(function(p){return p.code===PL.code;})){ var m=list.filter(function(p){return p.days>=80&&p.days<=100;})[0]||list[0]; PL.code=m?m.code:''; }
+  var cur=list.filter(function(p){return p.code===PL.code;})[0];
+  var h='<div class="seg" role="group" aria-label="Тип тарифа"><button type="button" data-a="pmode" data-v="self" class="'+(PL.mode==='self'?'on':'')+'">Для себя · '+(me.devices_std||2)+' устр.</button>'
+    +'<button type="button" data-a="pmode" data-v="family" class="'+(PL.mode==='family'?'on':'')+'">Семья · '+(me.devices_family||4)+' устр.</button></div><div class="card">';
+  list.forEach(function(p){
+    if(!p.rub) return;
+    h+='<button type="button" class="plan'+(p.code===PL.code?' on':'')+'" data-a="pick" data-v="'+esc(p.code)+'" aria-pressed="'+(p.code===PL.code)+'"><div class="t"><b>'+esc(p.name)+'</b><span>'+p.days+' '+plural(p.days,'день','дня','дней')+'</span></div>'
+      +'<div class="pr">'+(p.rub_base&&p.rub_base>p.rub?'<s>'+rub(p.rub_base)+'</s>':'')+rub(p.rub)+'</div></button>';
+  });
+  h+='</div>'+(me.discount?'<p class="note">Ваша скидка −'+me.discount+'% уже учтена.</p>':'');
+  h+='<div class="stack">'+(me.rub_enabled!==false?'<button type="button" class="btn" data-a="payRub"'+(cur&&!PL.busy?'':' disabled')+'>Картой РФ'+(cur?' — '+rub(cur.rub):'')+'</button>':'')
+    +'<button type="button" class="btn ghost" data-a="payCrypto"'+(cur&&!PL.busy?'':' disabled')+'>Криптовалютой</button></div>'
+    +(PL.err?'<p class="note" style="color:#ff9aa8">'+esc(PL.err)+'</p>':'')
+    +'<p class="note">Оплата откроется в браузере. После оплаты вернитесь в приложение — срок продлится сам, обычно за минуту. Ключ останется тем же.</p>';
+  return h;
+}
+function payGo(method, btn){
+  if(PL.busy||!PL.code) return;
+  PL.busy=true; PL.err=''; if(btn){ btn.disabled=true; btn.textContent='Готовлю оплату…'; }
+  var done=function(r){ PL.busy=false;
+    if(r&&r.ok&&r.url){ nat('openExternal',r.url); toast('Открываю страницу оплаты'); setTimeout(function(){ ask(); },30000); }
+    else PL.err=(r&&r.error)||'Не получилось создать оплату';
+    renderSettings(); };
+  if(method==='rub') apiPost('pay',{code:PL.code,method:'rub'},done); else apiPost('crypto/pay',{code:PL.code},done);
+}
+var BS={ref:null,busy:false,msg:''};
+function loadBonus(){ BS.busy=true; apiX('ref',{},function(r){ BS.busy=false; BS.ref=r&&r.ok?r:null; if(S.sub==='bonus') renderSettings(); }); }
+function bonusHtml(){
+  var r=BS.ref, h='<h2 style="margin-top:.5rem">Пригласить друга</h2><div class="card"><div class="kpad">';
+  if(!r) h+='<p class="note" style="margin:0">'+(BS.busy?'Загружаю…':'Не удалось загрузить — попробуйте позже')+'</p>';
+  else h+='<p class="note" style="margin:0 0 .5rem">Друг получит пробные '+((S.me&&S.me.traffic&&S.me.traffic.limit_gb)||3)+' ГБ без срока, а вы — +'+(r.bonus|0)+' '+plural(r.bonus|0,'день','дня','дней')+', когда он оформит подписку.</p>'
+    +'<div class="kbox" style="margin:0 0 .6rem">'+esc(r.link)+'</div><div class="acts"><button type="button" class="btn small" data-a="refcopy">Скопировать ссылку</button></div>';
+  h+='</div></div><h2>Промокод</h2><div class="card"><div class="kpad"><input class="inp" id="promo" placeholder="Введите промокод" autocomplete="off" autocapitalize="characters">'
+    +'<div class="acts" style="margin-top:.6rem"><button type="button" class="btn small" data-a="promoGo">Активировать</button></div>'
+    +(BS.msg?'<p class="note">'+esc(BS.msg)+'</p>':'')+'</div></div>';
+  return h;
+}
+function promoGo(btn){
+  var v=(($('promo')||{}).value||'').trim(); if(!v){ toast('Введите промокод'); return; }
+  btn.disabled=true; btn.textContent='Проверяю…';
+  apiX('promo',{code:v},function(r){ BS.msg=r&&r.ok?String(r.html||'Готово').replace(/<[^>]+>/g,''):((r&&r.error)||'Не получилось'); renderSettings(); if(r&&r.ok) ask(); });
+}
+var AV={d:null,busy:false,msg:''};
+function openAdvent(){ S.sub='advent'; AV.msg=''; renderSettings(); window.scrollTo(0,0); AV.busy=true; apiPost('v1/advent',{},function(r){ AV.busy=false; if(r&&r.days) AV.d=r; if(S.sub==='advent') renderSettings(); }); }
+function adventHtml(){
+  var a=AV.d; if(!a) return '<div class="card"><div class="kpad note">'+(AV.busy?'Загружаю…':'Календарь недоступен')+'</div></div>';
+  var opened=a.days.filter(function(x){return x.state==='opened';}).length;
+  var h='<p class="note" style="margin-top:0">'+(a.advent?'Каждый день до 31 декабря — окошко с подарком: дни доступа или скидка. Пропущенное сгорает.':'Календарь работает с 1 по 31 декабря.')+'</p>'
+    +'<div class="card"><div class="kv"><span>Открыто</span><b>'+opened+' из '+a.days.length+'</b></div><div class="agrid">';
+  a.days.forEach(function(x){ h+='<button type="button" class="'+x.state+'"'+(x.state==='today'?' data-a="advOpen"':' disabled')+' aria-label="'+x.d+' декабря'+(x.text?': '+esc(x.text):'')+'">'+(x.state==='opened'?'✓':x.d)+'</button>'; });
+  h+='</div></div>'+(AV.msg?'<p class="note">'+esc(AV.msg)+'</p>':'');
+  return h;
+}
+function advOpen(btn){ btn.disabled=true; apiPost('v1/advent_open',{},function(r){ if(r&&r.days) AV.d=r; AV.msg=r&&r.ok?'🎁 '+r.reward+(r.extra?' · '+r.extra:''):((r&&r.error)||'Не получилось — попробуйте ещё раз'); renderSettings(); if(r&&r.ok) ask(); }); }
+var CS={d:null,busy:false,err:''};
+function loadChat(){ CS.busy=true; apiX('support',{},function(r){ CS.busy=false; CS.d=r&&r.ok?r:null; if(S.sub==='chat') renderSettings(); var c=document.querySelector('.chat'); if(c) c.scrollTop=c.scrollHeight; }); }
+function chatHtml(){
+  var d=CS.d, h='<div class="card">';
+  if(!d) h+='<div class="kpad note">'+(CS.busy?'Загружаю…':'Не удалось загрузить переписку')+'</div>';
+  else if(!d.msgs.length) h+='<div class="kpad note">Опишите проблему — ответ появится здесь. Мы видим ваш аккаунт, присылать ключ не нужно.</div>';
+  else { h+='<div class="chat">'; d.msgs.forEach(function(m){ h+='<div class="cm'+(m.from==='user'?' me':'')+'">'+esc(m.text||(m.photo?'📷 Картинка':''))+'<small>'+(m.from==='admin'?'Поддержка · ':m.from==='user'?'Вы · ':'')+esc(m.at)+'</small></div>'; }); h+='</div>'; }
+  h+='</div><textarea class="inp ta" id="chatTxt" maxlength="3000" placeholder="Ваше сообщение" style="margin-top:.75rem"></textarea>'
+    +'<div class="stack"><button type="button" class="btn" data-a="chatSend">Отправить</button><button type="button" class="btn ghost" data-a="goTg">Написать в Telegram</button></div>'
+    +(CS.err?'<p class="note" style="color:#ff9aa8">'+esc(CS.err)+'</p>':'');
+  return h;
+}
+function chatSend(btn){
+  var v=(($('chatTxt')||{}).value||'').trim(); if(v.length<2){ toast('Напишите сообщение'); return; }
+  btn.disabled=true; btn.textContent='Отправляю…'; CS.err='';
+  apiX('support_send',{text:v},function(r){ if(r&&r.ok){ toast('Отправлено'); loadChat(); } else { CS.err=(r&&r.error)||'Не удалось отправить'; renderSettings(); } });
 }
 
 /* ───────── шторки ───────── */
@@ -708,14 +852,25 @@ document.addEventListener('click',function(e){
     case 'tvGo': var c=($('tvcode')||{}).value||''; if(c.replace(/\D/g,'').length<6){ toast('Введите код с экрана телевизора'); break; } closeSheet(); nat('tvApprove',c.trim()); toast('Проверяю код…'); break;
     case 'appsMaster': appsState.on=!appsState.on; renderApps(); break;
     case 'appsSave': var set=appsState.list.filter(function(x){return x.sel;}).map(function(x){return x.pkg;}); nat('setDirect',appsState.on,JSON.stringify(set)); closeSheet(); toast(S.state==='on'?'Применяю — VPN перезапустится':'Сохранено'); setTimeout(renderSettings,200); break;
-    default: if(a&&a.indexOf('cab-')===0) nat('openCabinet',a.slice(4));
+    case 'pmode': PL.mode=t.getAttribute('data-v'); PL.code=''; renderSettings(); break;
+    case 'pick': PL.code=t.getAttribute('data-v'); renderSettings(); break;
+    case 'payRub': case 'payCrypto': payGo(a==='payRub'?'rub':'crypto',t); break;
+    case 'goPlans': openPlans(); break;
+    case 'refcopy': if(BS.ref&&BS.ref.link){ nat('copyText',BS.ref.link); toast('Ссылка скопирована'); } break;
+    case 'promoGo': promoGo(t); break;
+    case 'advOpen': advOpen(t); break;
+    case 'chatSend': chatSend(t); break;
+    case 'goTg': nat('openExternal','https://t.me/SibirHelpBot'); break;
+    case 'goKey': S.sub='key'; KS.show=false; renderSettings(); window.scrollTo(0,0); loadAcc(); break;
+    default: break;
   }
 });
 document.addEventListener('input',function(e){ if(e.target.id==='appq'&&appsState){ appsState.q=e.target.value; renderApps(); } });
 $('shade').addEventListener('click',closeSheet);
 $('cta').addEventListener('click',onPower);
 $('srvRow').addEventListener('click',function(){ go('servers'); });
-$('nyChip').addEventListener('click',function(){ nat('openCabinet','advent'); });
+$('nyChip').addEventListener('click',function(){ go('settings'); openAdvent(); });
+$('tgauge').addEventListener('click',function(){ go('settings'); S.sub='acct'; renderSettings(); loadAcc(); });
 
 /* ny_v1: снег, гирлянда и календарь — пока сервер говорит, что праздник */
 function nyStart(st){
@@ -766,6 +921,7 @@ window.__ice={level:level,bars:bars,S:S};   // для проверок на ст
   renderAll(); nat('pingAll'); S.pingAt=Date.now(); setTimeout(syncState,900);
   if(S.state==='off') setTimeout(function(){ if(S.state==='off') autoSub('start'); },2500);
   setTimeout(nyCheck,600);
+  setTimeout(ask,1200); setInterval(function(){ if(!document.hidden) ask(); },300000);
 })();
 })();
 </script>

@@ -207,8 +207,9 @@ jobs:
         git config user.name ci-bot; git config user.email ci@example.invalid
         git checkout -q --orphan signed-apk-${GITHUB_RUN_NUMBER}
         git rm -rf -q --cached . >/dev/null 2>&1 || true
-        mkdir -p signed && cp "$APK" signed/ && (cd signed && sha256sum *.apk > SHA256SUMS.txt) && echo "$GITHUB_SHA" > signed/COMMIT.txt
-        git add -f signed && git commit -q -m "signed 1.6.0 universal from ${GITHUB_SHA}"
+        ARM=$(ls ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/SiberiaConnect_*arm64-v8a*.apk 2>/dev/null | head -n1)
+        mkdir -p signed && cp "$APK" signed/ && { [ -n "$ARM" ] && cp "$ARM" signed/ || true; } && (cd signed && sha256sum *.apk > SHA256SUMS.txt) && echo "$GITHUB_SHA" > signed/COMMIT.txt
+        git add -f signed && git commit -q -m "signed universal (+arm64) from ${GITHUB_SHA}"
         git push origin HEAD:refs/heads/signed-apk-${GITHUB_RUN_NUMBER}
 
     - name: Upload arm64-v8a APK

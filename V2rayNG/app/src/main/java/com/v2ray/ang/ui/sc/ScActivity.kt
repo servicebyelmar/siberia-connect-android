@@ -468,7 +468,7 @@ class ScActivity : ComponentActivity() {
 
              override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
                  pageTrusted = false
-                 runOnUiThread { runCatching { loadHome(PRIMARY_HOME) } }
+                 runOnUiThread { runCatching { loadHome(startUrl()) } }   // native_v170: после сбоя — свой интерфейс, не кабинет
                  return true
              }
 
