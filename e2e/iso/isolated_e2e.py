@@ -378,6 +378,7 @@ def group_b():
     if c:
         tap(c[0]); time.sleep(4)
     # испорченный недокачанный файл
+    leave_installer()          # иначе экран установщика от B6 принимается за новый (прогон 123: «установщик открыт, файла нет»)
     ug.stop()
     sh("rm -f %s/cache/updates/%s" % (DATA, ch["file"]))
     sh("dd if=/dev/urandom of=%s/cache/updates/dl.part bs=1048576 count=%d 2>/dev/null; truncate -s %d %s/cache/updates/dl.part"
@@ -386,6 +387,10 @@ def group_b():
     sh("chown -R $(stat -c %%u %s) %s/cache/updates; restorecon -R %s/cache/updates" % (DATA, DATA, DATA))
     t3 = time.time()
     ug.start()
+    # установщик должен открыться ПОСЛЕ новой загрузки: ждём, пока появится готовый файл
+    t = time.time()
+    while time.time() - t < 300 and not sh("ls %s/cache/updates/%s 2>/dev/null" % (DATA, ch["file"])).strip():
+        time.sleep(2)
     b, nodes, _ = wait_installer_retry(300)
     full = [r for r in mock_log(t3) if r.get("apk") and r.get("start", 0) == 0]
     got = sh("sha256sum %s/cache/updates/%s 2>/dev/null" % (DATA, ch["file"])).split()
@@ -399,6 +404,7 @@ def group_b():
         if c:
             tap(c[0]); time.sleep(4)
     # отказ в разрешении на установку
+    leave_installer()
     ug.stop()
     sh("cmd appops set %s REQUEST_INSTALL_PACKAGES deny" % PKG)
     ug.start()
