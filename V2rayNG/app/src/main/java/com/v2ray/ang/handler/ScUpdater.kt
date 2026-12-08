@@ -37,8 +37,27 @@ object ScUpdater {
         val sha256: String,
         val file: String,
         val notes: String,
+        /** 1.7.2: версия ниже этой (чистый versionCode) обязана обновиться — без «Позже». 0 — обновление по желанию. */
+        val minCode: Int = 0,
+        /** 1.7.2: пакет только для arm64 (вдвое меньше универсального). null — канал его не предлагает. */
+        val arm64: Variant? = null,
     ) {
         val sizeMb: Int get() = (size / 1_048_576L).toInt()
+    }
+
+    data class Variant(val file: String, val size: Long, val sha256: String)
+
+    /** Обязательное ли обновление для установленной версии. */
+    fun isForced(meta: Meta, installedCode: Int): Boolean = meta.minCode > 0 && installedCode < meta.minCode
+
+    /**
+     * Пакет под устройство: на arm64 — вдвое меньший arm64-APK (тот же versionCode и подпись), иначе — универсальный.
+     * На медленном мобильном интернете это главное, что решает, скачается ли обновление вообще.
+     */
+    fun forDevice(meta: Meta, primaryAbi: String?): Meta {
+        val v = meta.arm64 ?: return meta
+        if (primaryAbi != "arm64-v8a") return meta
+        return meta.copy(file = v.file, size = v.size, sha256 = v.sha256)
     }
 
     /** null — ответ некорректен: нет версии, кода или контрольной суммы (без неё пакет не скачиваем). */
@@ -49,7 +68,15 @@ object ScUpdater {
         val sha = j.optString("sha256").trim().lowercase()
         if (version.isEmpty() || code <= 0 || !SHA256.matches(sha)) return null
         val file = j.optString("file").trim().takeIf { FILE_NAME.matches(it) } ?: DEFAULT_FILE
-        return Meta(version, code, j.optLong("size", 0L).coerceAtLeast(0L), sha, file, j.optString("notes"))
+        val min = (j.optLong("min", 0L) % CODE_MOD).toInt().coerceAtLeast(0)
+        val a = j.optJSONObject("arm64")
+        val arm64 = a?.let {
+            val f = it.optString("file").trim()
+            val h = it.optString("sha256").trim().lowercase()
+            val sz = it.optLong("size", 0L)
+            if (FILE_NAME.matches(f) && SHA256.matches(h) && sz > 0) Variant(f, sz, h) else null
+        }
+        return Meta(version, code, j.optLong("size", 0L).coerceAtLeast(0L), sha, file, j.optString("notes"), min, arm64)
     }
 
     fun isNewer(meta: Meta, installedCode: Int): Boolean = meta.versionCode > installedCode
@@ -101,8 +128,11 @@ object ScUpdater {
     enum class Reason { NETWORK, SIZE, DIGEST }
 
     /**
-     * Скачивает пакет в [dir] как временный файл и переименовывает его только после проверки размера и SHA-256.
-     * Недокачанный, укороченный или с чужой суммой файл удаляется; пробуем следующий адрес.
+     * Скачивает пакет в [dir] и отдаёт его только после проверки размера и SHA-256.
+     * 1.7.2: прерванная загрузка ДОКАЧИВАЕТСЯ (HTTP Range) — и в этом же вызове (несколько попыток на адрес), и при следующем
+     * запуске: недокачанный файл dl.part с отметкой, какой пакет в нём (sha256), остаётся в папке. Раньше обрыв на 57 из 75 МБ
+     * означал загрузку с нуля, и на слабом мобильном интернете обновление не ставилось никогда.
+     * Уже скачанный и проверенный пакет повторно не качается. Файл с чужой суммой или лишними байтами удаляется.
      */
     fun download(
         meta: Meta,
@@ -110,61 +140,135 @@ object ScUpdater {
         hosts: List<String> = HOSTS,
         onProgress: (Int) -> Unit = {},
         cancelled: () -> Boolean = { false },
+        attemptsPerHost: Int = ATTEMPTS_PER_HOST,
+        pauseMs: Long = RETRY_PAUSE_MS,
+    ): Download = try {
+        downloadImpl(meta, dir, hosts, onProgress, cancelled, attemptsPerHost, pauseMs)
+    } catch (e: Exception) {
+        // диск переполнен, папка недоступна и т.п. — сообщаем об ошибке, а не роняем приложение
+        Log.w(TAG, "загрузка: ${e.javaClass.simpleName}: ${e.message}")
+        Download.Failed(Reason.NETWORK)
+    }
+
+    private fun downloadImpl(
+        meta: Meta,
+        dir: File,
+        hosts: List<String>,
+        onProgress: (Int) -> Unit,
+        cancelled: () -> Boolean,
+        attemptsPerHost: Int,
+        pauseMs: Long,
     ): Download {
         dir.mkdirs()
+        val f = File(dir, meta.file)
+        if (f.exists() && (meta.size <= 0 || f.length() == meta.size) && runCatching { sha256Of(f) }.getOrNull() == meta.sha256) {
+            onProgress(100)
+            return Download.Ok(f)
+        }
         val part = File(dir, "dl.part")
+        val tag = File(dir, "dl.part.id")
+        if (!part.exists() || runCatching { tag.readText() }.getOrNull() != meta.sha256) {
+            part.delete()
+            tag.writeText(meta.sha256)
+        }
         var reason = Reason.NETWORK
         for (host in hosts) {
-            if (cancelled()) return cleanCancel(part)
-            part.delete()
-            try {
-                val c = URL("$host${meta.file}?t=${System.currentTimeMillis()}").openConnection() as HttpURLConnection
-                c.connectTimeout = 8_000
-                c.readTimeout = 20_000
-                c.setRequestProperty("Cache-Control", "no-cache")
-                try {
-                    Log.i(TAG, "загрузка $host${meta.file}: ответ ${c.responseCode}")
-                    if (c.responseCode != 200) { reason = Reason.NETWORK; continue }
-                    val total = c.contentLengthLong.takeIf { it > 0 } ?: meta.size
-                    val md = MessageDigest.getInstance("SHA-256")
-                    var done = 0L
-                    var last = -1
-                    c.inputStream.use { inp ->
-                        part.outputStream().use { out ->
-                            val buf = ByteArray(65536)
-                            while (true) {
-                                if (cancelled()) return cleanCancel(part)
-                                val n = inp.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                md.update(buf, 0, n)
-                                done += n
-                                if (total > 0) {
-                                    val p = (done * 100 / total).toInt().coerceIn(0, 100)
-                                    if (p != last) { last = p; onProgress(p) }
-                                }
-                            }
-                        }
-                    }
-                    if ((meta.size > 0 && done != meta.size) || (total > 0 && done != total)) {
-                        part.delete(); reason = Reason.SIZE; continue
-                    }
-                    if (hex(md.digest()) != meta.sha256) { part.delete(); reason = Reason.DIGEST; continue }
-                } finally {
-                    c.disconnect()
+            var attempt = 0
+            while (attempt < attemptsPerHost) {
+                attempt++
+                if (cancelled()) return Download.Cancelled
+                val before = part.length()
+                val r = fetchInto(meta, host, part, onProgress, cancelled)
+                if (r == Step.CANCELLED) return Download.Cancelled
+                if (r == Step.BAD_SIZE) { resetPart(part, tag, meta); reason = Reason.SIZE; break }
+                if (r == Step.HTTP_ERROR) { reason = Reason.NETWORK; break }
+                // поток закончился: проверяем, весь ли файл
+                val have = part.length()
+                if (meta.size > 0 && have < meta.size) {
+                    reason = Reason.NETWORK
+                    // докачка шла — пробуем ещё раз с того же места, иначе ждём и переходим к следующей попытке/адресу
+                    if (have > before) attempt = 0
+                    if (cancelled()) return Download.Cancelled
+                    sleepQuiet(pauseMs)
+                    continue
                 }
-                val f = File(dir, meta.file)
+                if (meta.size > 0 && have != meta.size) { resetPart(part, tag, meta); reason = Reason.SIZE; break }
+                if (sha256Of(part) != meta.sha256) { resetPart(part, tag, meta); reason = Reason.DIGEST; break }
                 f.delete()
-                if (!part.renameTo(f)) { part.delete(); reason = Reason.NETWORK; continue }
+                if (!part.renameTo(f)) { resetPart(part, tag, meta); reason = Reason.NETWORK; break }
+                tag.delete()
                 return Download.Ok(f)
-            } catch (_: Exception) {
-                part.delete(); reason = Reason.NETWORK
             }
         }
         return Download.Failed(reason)
     }
 
-    private fun cleanCancel(part: File): Download { part.delete(); return Download.Cancelled }
+    private enum class Step { DONE, CANCELLED, BAD_SIZE, HTTP_ERROR }
+
+    /** Один запрос: с начала или с места обрыва (Range). Ошибка сети посреди потока — не ошибка: недокачанное остаётся в [part]. */
+    private fun fetchInto(meta: Meta, host: String, part: File, onProgress: (Int) -> Unit, cancelled: () -> Boolean): Step {
+        val have = part.length()
+        if (meta.size > 0 && have > meta.size) return Step.BAD_SIZE
+        if (meta.size > 0 && have == meta.size) return Step.DONE
+        var c: HttpURLConnection? = null
+        try {
+            c = URL("$host${meta.file}?t=${System.currentTimeMillis()}").openConnection() as HttpURLConnection
+            c.connectTimeout = 8_000
+            c.readTimeout = 20_000
+            c.setRequestProperty("Cache-Control", "no-cache")
+            if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+            val code = c.responseCode
+            Log.i(TAG, "загрузка $host${meta.file} с $have: ответ $code")
+            val append = when {
+                code == 206 && have > 0 && rangeStart(c.getHeaderField("Content-Range")) == have -> true
+                code == 200 -> false
+                code == 416 && have > 0 -> return Step.BAD_SIZE       // сервер говорит, что у нас уже больше, чем есть
+                else -> return Step.HTTP_ERROR
+            }
+            // сервер сам называет полный размер файла: не совпал с каналом — это другой файл, а не обрыв (докачивать нечего)
+            val declared = if (append) rangeTotal(c.getHeaderField("Content-Range")) else c.contentLengthLong.takeIf { it > 0 }
+            if (meta.size > 0 && declared != null && declared != meta.size) return Step.BAD_SIZE
+            val total = if (meta.size > 0) meta.size else (c.contentLengthLong.takeIf { it > 0 }?.let { if (append) it + have else it } ?: 0L)
+            var done = if (append) have else 0L
+            var last = -1
+            c.inputStream.use { inp ->
+                java.io.FileOutputStream(part, append).use { out ->
+                    val buf = ByteArray(65536)
+                    while (true) {
+                        if (cancelled()) return Step.CANCELLED
+                        val n = try { inp.read(buf) } catch (e: java.io.IOException) { Log.i(TAG, "обрыв на $done: ${e.javaClass.simpleName}"); break }
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        if (total > 0 && done > total) return Step.BAD_SIZE
+                        if (total > 0) {
+                            val p = (done * 100 / total).toInt().coerceIn(0, 100)
+                            if (p != last) { last = p; onProgress(p) }
+                        }
+                    }
+                }
+            }
+            return Step.DONE
+        } catch (e: Exception) {
+            Log.i(TAG, "загрузка $host: ${e.javaClass.simpleName}")
+            return Step.DONE      // соединение не установилось или порвалось — решит проверка длины (докачка/следующий адрес)
+        } finally {
+            c?.disconnect()
+        }
+    }
+
+    private fun rangeStart(h: String?): Long? =
+        h?.let { Regex("bytes\\s+(\\d+)-").find(it)?.groupValues?.get(1)?.toLongOrNull() }
+
+    private fun rangeTotal(h: String?): Long? =
+        h?.let { Regex("/(\\d+)\\s*$").find(it)?.groupValues?.get(1)?.toLongOrNull() }
+
+    private fun resetPart(part: File, tag: File, meta: Meta) {
+        part.delete()
+        runCatching { tag.writeText(meta.sha256) }
+    }
+
+    private fun sleepQuiet(ms: Long) { if (ms > 0) try { Thread.sleep(ms) } catch (_: InterruptedException) { } }
 
     fun sha256Of(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
@@ -205,6 +309,8 @@ object ScUpdater {
     }
 
     private const val TAG = "ScUpdater"
+    private const val ATTEMPTS_PER_HOST = 3
+    private const val RETRY_PAUSE_MS = 2_500L
     private const val PER_HOST_MS = 4_000L
     private const val MAX_META_CHARS = 16_384
 }

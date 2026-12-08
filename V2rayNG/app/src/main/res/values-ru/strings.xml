@@ -614,4 +614,9 @@
     <string name="sc_upd_err_rejected">Обновление не прошло проверку и отклонено.</string>
     <string name="sc_upd_err_installer">Не удалось открыть установщик Android.</string>
     <string name="sc_upd_continue">Продолжить</string>
+    <string name="sc_upd_required">Эта версия больше не поддерживается. Установите обновление, чтобы продолжить пользоваться Siberia Connect — вход и настройки сохранятся.</string>
+    <string name="sc_upd_required_note">Обновление обязательное: старая версия больше не подключается.</string>
+    <string name="sc_upd_install_btn">Установить</string>
+    <string name="sc_upd_retry">Повторить</string>
+    <string name="sc_upd_browser">Скачать в браузере</string>
 </resources>

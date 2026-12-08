@@ -58,7 +58,7 @@ class ScUpdateViewModelTest {
     private lateinit var fake: Fake
     private val effects = mutableListOf<ScUpdateEffect>()
 
-    private fun meta(code: Int = 797) = ScUpdater.Meta("1.5.0", code, 70_000_000L, "a".repeat(64), "SiberiaConnect-1.5.0.apk", "notes")
+    private fun meta(code: Int = 797, min: Int = 0) = ScUpdater.Meta("1.5.0", code, 70_000_000L, "a".repeat(64), "SiberiaConnect-1.5.0.apk", "notes", min)
 
     @Before
     fun setUp() {
@@ -182,7 +182,8 @@ class ScUpdateViewModelTest {
         assertEquals(UpdatePhase.InstallerOpen, v.state.value.phase)
         v.onResumed()
         assertEquals(UpdatePhase.Hidden, v.state.value.phase)
-        assertEquals(1, fake.discarded)
+        // 1.7.2: скачанный пакет не удаляем — установщик мог ещё читать его, и в следующий раз он нужен без новой загрузки
+        assertEquals(0, fake.discarded)
         now += 31 * 60_000L
         v.check(); idle()
         assertEquals(1, fake.downloadCalls)
@@ -237,5 +238,66 @@ class ScUpdateViewModelTest {
         now += 3 * 60_000L
         v.check(); idle()
         assertEquals(2, fake.fetchCalls)
+    }
+
+    // ── 1.7.2: обязательное обновление (min в канале) ──
+
+    @Test
+    fun forced_hasNoLater_andLaterIsIgnored() {
+        fake.meta = meta(code = 807, min = 807)
+        fake.installedCode = 806
+        val v = vm()
+        fake.onDownload = { v.later() }
+        v.gate(); idle()
+        assertTrue(v.state.value.forced)
+        assertEquals(UpdatePhase.InstallerOpen, v.state.value.phase)
+    }
+
+    @Test
+    fun forced_installCancelled_staysOnRequired_andInstallReopensWithoutDownload() {
+        fake.meta = meta(code = 807, min = 807)
+        fake.installedCode = 806
+        val f = File("SiberiaConnect-1.5.0.apk").apply { writeText("x") }
+        try {
+            val v = vm()
+            v.gate(); idle()
+            v.onResumed()
+            assertEquals(UpdatePhase.Required, v.state.value.phase)
+            assertEquals(0, fake.discarded)
+            v.retry(); idle()
+            assertEquals(UpdatePhase.InstallerOpen, v.state.value.phase)
+            assertEquals(2, effects.filterIsInstance<ScUpdateEffect.Install>().size)
+            assertEquals(1, fake.downloadCalls)
+        } finally { f.delete() }
+    }
+
+    @Test
+    fun forced_networkError_cannotBeDismissed_butCanRetryOrUseBrowser() {
+        fake.meta = meta(code = 807, min = 807)
+        fake.installedCode = 806
+        fake.downloadResult = ScUpdater.Download.Failed(ScUpdater.Reason.NETWORK)
+        val v = vm()
+        v.gate(); idle()
+        assertEquals(UpdatePhase.Failed, v.state.value.phase)
+        assertTrue(v.state.value.forced)
+        v.dismissError()
+        assertEquals(UpdatePhase.Failed, v.state.value.phase)
+        fake.downloadResult = ScUpdater.Download.Ok(File("SiberiaConnect-1.5.0.apk"))
+        v.retry(); idle()
+        assertEquals(UpdatePhase.InstallerOpen, v.state.value.phase)
+        assertEquals(2, fake.downloadCalls)
+        v.openBrowser(); idle()
+        assertTrue(effects.last() is ScUpdateEffect.OpenBrowser)
+    }
+
+    @Test
+    fun belowMinButNewerThanMin_isOptional() {
+        // канал требует минимум 805, у пользователя 806 — новая 807 предлагается как обычно, с «Позже»
+        fake.meta = meta(code = 807, min = 805)
+        fake.installedCode = 806
+        val v = vm()
+        fake.onDownload = { v.later() }
+        v.gate(); idle()
+        assertEquals(UpdatePhase.Hidden, v.state.value.phase)
     }
 }

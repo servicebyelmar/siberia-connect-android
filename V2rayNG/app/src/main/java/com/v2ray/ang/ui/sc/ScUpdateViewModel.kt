@@ -19,7 +19,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
-enum class UpdatePhase { Hidden, Checking, Downloading, NeedPermission, InstallerOpen, Failed }
+/** Required (1.7.2) — обновление обязательное, а установщик закрыли без установки: ждём «Установить» или «Скачать в браузере». */
+enum class UpdatePhase { Hidden, Checking, Downloading, NeedPermission, InstallerOpen, Required, Failed }
 
 enum class UpdateError { Network, Corrupt, Rejected, InstallerMissing }
 
@@ -29,12 +30,16 @@ data class ScUpdateUiState(
     val progress: Int = 0,
     val notes: String = "",
     val error: UpdateError? = null,
+    /** 1.7.2: версия ниже минимальной из канала — без «Позже» и «Продолжить». */
+    val forced: Boolean = false,
 )
 
 /** Что активность должна сделать сама (нужны системные вызовы). */
 sealed interface ScUpdateEffect {
     data class Install(val file: File) : ScUpdateEffect
     data object OpenInstallSettings : ScUpdateEffect
+    /** 1.7.2: запасной путь — скачать APK системным браузером/загрузчиком (докачивает сам) и поставить вручную. */
+    data class OpenBrowser(val url: String) : ScUpdateEffect
 }
 
 /** Сеть, файлы и пакетный менеджер — за интерфейсом, чтобы порядок шагов проверялся тестами без устройства. */
@@ -52,6 +57,10 @@ interface ScUpdateBackend {
  * 1.5.0: проверка обновления при запуске (на заставке) и в фоне.
  * Порядок: проверка канала (не дольше [GATE_BUDGET_MS]) → если версия выше, скачиваем и проверяем пакет → штатный установщик Android.
  * «Позже», ошибка или отмена установки запоминаются на весь сеанс: ту же версию в этом запуске повторно не предлагаем.
+ * 1.7.2: скачанный и проверенный пакет НЕ удаляется ни при «Позже», ни при отмене установки — в следующий раз установщик откроется
+ * сразу, без повторной загрузки 75 МБ (файлы убирает [ScUpdateBackend.cleanup], когда версия уже установлена). Недокачанный файл
+ * докачивается. Если в канале есть `min` и установленная версия ниже — обновление обязательное: «Позже» нет, вместо выхода в
+ * приложение — «Установить» / «Повторить» и «Скачать в браузере».
  */
 class ScUpdateViewModel internal constructor(
     app: Application,
@@ -72,6 +81,7 @@ class ScUpdateViewModel internal constructor(
     private var declinedCode = 0
     private var pendingFile: File? = null
     private var currentCode = 0
+    private var currentForced = false
     private var lastTryAt = 0L
     private var lastOkAt = 0L
     private var gateDone = false
@@ -103,9 +113,11 @@ class ScUpdateViewModel internal constructor(
             lastOkAt = clock()
             Log.i("ScUpdater", "версия: установлено ${backend.installedCode}, в канале ${meta.versionCode}, отказ в сеансе $declinedCode")
             if (!ScUpdater.isNewer(meta, backend.installedCode)) { backend.cleanup(); hide(); return@launch }
-            if (!manual && meta.versionCode == declinedCode) { hide(); return@launch }
+            val forced = ScUpdater.isForced(meta, backend.installedCode)
+            if (!manual && !forced && meta.versionCode == declinedCode) { hide(); return@launch }
             currentCode = meta.versionCode
-            _state.value = ScUpdateUiState(UpdatePhase.Downloading, version = meta.version, notes = meta.notes)
+            currentForced = forced
+            _state.value = ScUpdateUiState(UpdatePhase.Downloading, version = meta.version, notes = meta.notes, forced = forced)
             when (val r = backend.download(meta, { p -> _state.update { it.copy(progress = p) } }, { !isActive })) {
                 is ScUpdater.Download.Cancelled -> hide()
                 is ScUpdater.Download.Failed -> fail(meta.versionCode, if (r.reason == ScUpdater.Reason.NETWORK) UpdateError.Network else UpdateError.Corrupt)
@@ -133,37 +145,56 @@ class ScUpdateViewModel internal constructor(
         _effects.trySend(ScUpdateEffect.Install(file))
     }
 
-    /** «Позже» (или закрыли окно): скачивание прерывается, эту версию в этом сеансе не предлагаем. */
+    /**
+     * «Позже» (или закрыли окно): скачивание прерывается, эту версию в этом сеансе не предлагаем. Недокачанное и скачанное
+     * остаётся на диске — в следующий раз докачаем или сразу откроем установщик. При обязательном обновлении «Позже» нет.
+     */
     fun later() {
-        if (_state.value.phase == UpdatePhase.Hidden) return
+        if (_state.value.phase == UpdatePhase.Hidden || currentForced) return
         job?.cancel()
         if (currentCode > 0) declinedCode = currentCode
-        pendingFile?.let { backend.discard(it) }
         pendingFile = null
         hide()
     }
 
     /** Системный установщик не открылся. */
     fun installerFailed() {
-        if (currentCode > 0) declinedCode = currentCode
-        pendingFile?.let { backend.discard(it) }
-        pendingFile = null
-        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = UpdateError.InstallerMissing)
+        if (currentCode > 0 && !currentForced) declinedCode = currentCode
+        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = UpdateError.InstallerMissing, forced = currentForced)
+    }
+
+    /**
+     * «Установить» / «Повторить» (обязательное обновление): пакет уже скачан — сразу открываем установщик, иначе качаем заново
+     * (с места обрыва).
+     */
+    fun retry() {
+        val f = pendingFile
+        if (f != null && f.exists()) { install(f); return }
+        job?.cancel()
+        hide()
+        run(showChecking = true, budgetMs = BACKGROUND_BUDGET_MS, manual = true)
+    }
+
+    /** «Скачать в браузере»: запасной путь, если установщик внутри приложения не справляется. */
+    fun openBrowser() {
+        _effects.trySend(ScUpdateEffect.OpenBrowser(ScUpdater.HOSTS.first() + ScUpdater.DEFAULT_FILE))
     }
 
     /** Вернулись в приложение: из установщика (отмена) или из настроек (разрешение). */
     fun onResumed() {
         when (_state.value.phase) {
             UpdatePhase.InstallerOpen -> {
-                // дошли до сюда — установка отменена или не началась: открываем действующую версию
+                // дошли до сюда — установка отменена или не удалась. Файл НЕ удаляем: системный установщик мог ещё читать его,
+                // а в следующий раз он пригодится без повторной загрузки.
+                if (currentForced) { _state.update { it.copy(phase = UpdatePhase.Required) }; return }
                 if (currentCode > 0) declinedCode = currentCode
-                pendingFile?.let { backend.discard(it) }
                 pendingFile = null
                 hide()
             }
             UpdatePhase.NeedPermission -> {
                 val f = pendingFile
                 if (f != null && f.exists() && backend.canInstall()) install(f)
+                else if (currentForced) _state.update { it.copy(phase = UpdatePhase.Required) }
                 else {
                     if (currentCode > 0) declinedCode = currentCode
                     hide()
@@ -175,12 +206,12 @@ class ScUpdateViewModel internal constructor(
 
     /** Закрыли сообщение об ошибке. */
     fun dismissError() {
-        if (_state.value.phase == UpdatePhase.Failed) hide()
+        if (_state.value.phase == UpdatePhase.Failed && !_state.value.forced) hide()
     }
 
     private fun fail(code: Int, e: UpdateError) {
-        declinedCode = code
-        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = e)
+        if (!currentForced) declinedCode = code
+        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = e, forced = currentForced)
     }
 
     private fun hide() {
@@ -193,7 +224,8 @@ class ScUpdateViewModel internal constructor(
             runCatching { app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode }.getOrDefault(BuildConfig.VERSION_CODE.toLong())
         )
         private val dir get() = File(app.cacheDir, "updates")
-        override fun fetch(budgetMs: Long) = ScUpdater.fetchMeta(budgetMs)
+        override fun fetch(budgetMs: Long) =
+            ScUpdater.fetchMeta(budgetMs)?.let { ScUpdater.forDevice(it, android.os.Build.SUPPORTED_ABIS.firstOrNull()) }
         override fun download(meta: ScUpdater.Meta, onProgress: (Int) -> Unit, cancelled: () -> Boolean) =
             ScUpdater.download(meta, dir, onProgress = onProgress, cancelled = cancelled)
         override fun verify(file: File, meta: ScUpdater.Meta) = ScUpdater.verifyPackage(app, file, meta, installedCode)

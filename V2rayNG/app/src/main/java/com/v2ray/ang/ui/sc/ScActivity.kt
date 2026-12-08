@@ -404,7 +404,7 @@ class ScActivity : ComponentActivity() {
                     // 1.5.2: без фона — заставка рисует свой фон сама, а скрытая не должна закрывать WebView
                     SiberiaArcticTheme(fillBackground = false) {
                         val st by updVm.state.collectAsStateWithLifecycle()
-                        ScUpdateOverlay(st, onLater = updVm::later, onContinue = updVm::dismissError)
+                        ScUpdateOverlay(st, onLater = updVm::later, onContinue = updVm::dismissError, onRetry = updVm::retry, onBrowser = updVm::openBrowser)
                     }
                 }
             },
@@ -1253,6 +1253,7 @@ class ScActivity : ComponentActivity() {
             UpdatePhase.Downloading -> updEmit("download", st.progress)
             UpdatePhase.NeedPermission -> updEmit("perm")
             UpdatePhase.InstallerOpen -> updEmit("install")
+            UpdatePhase.Required -> updEmit("install")
             UpdatePhase.Failed -> updEmit("error", text = getString(
                 when (st.error) {
                     UpdateError.Corrupt -> R.string.sc_upd_err_corrupt
@@ -1275,6 +1276,9 @@ class ScActivity : ComponentActivity() {
             ScUpdateEffect.OpenInstallSettings -> runCatching {
                 startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             }.onFailure { updVm.installerFailed() }
+            is ScUpdateEffect.OpenBrowser -> runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(effect.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 

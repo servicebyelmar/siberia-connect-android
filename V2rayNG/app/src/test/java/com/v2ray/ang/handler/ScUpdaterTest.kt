@@ -131,7 +131,7 @@ class ScUpdaterTest {
         val s = server { Triple(200, body, null) }
         val m = ScUpdater.parseMeta(metaJson())!!
         val progress = mutableListOf<Int>()
-        val r = ScUpdater.download(m, dir, listOf(s), { progress.add(it) })
+        val r = ScUpdater.download(m, dir, listOf(s), { progress.add(it) }, pauseMs = 0)
         assertTrue(r is ScUpdater.Download.Ok)
         val f = (r as ScUpdater.Download.Ok).file
         assertEquals("SiberiaConnect-1.5.0.apk", f.name)
@@ -144,9 +144,10 @@ class ScUpdaterTest {
     fun download_wrongHash_isRejected_andNothingIsLeft() {
         val s = server { Triple(200, body, null) }
         val m = ScUpdater.parseMeta(metaJson(sha = "0".repeat(64)))!!
-        val r = ScUpdater.download(m, dir, listOf(s))
+        val r = ScUpdater.download(m, dir, listOf(s), pauseMs = 0)
         assertEquals(ScUpdater.Download.Failed(ScUpdater.Reason.DIGEST), r)
-        assertTrue(dir.listFiles().orEmpty().isEmpty())
+        assertTrue(apks().isEmpty())
+        assertFalse(File(dir, "dl.part").exists())      // файл с чужой суммой не докачиваем — удалён
     }
 
     @Test
@@ -154,16 +155,17 @@ class ScUpdaterTest {
         // сервер обещает полный размер, а отдаёт половину и рвёт соединение
         val s = server { Triple(200, body.copyOf(body.size / 2), body.size.toLong()) }
         val m = ScUpdater.parseMeta(metaJson())!!
-        val r = ScUpdater.download(m, dir, listOf(s))
-        assertTrue(r is ScUpdater.Download.Failed)
-        assertTrue(dir.listFiles().orEmpty().isEmpty())
+        val r = ScUpdater.download(m, dir, listOf(s), pauseMs = 0)
+        assertEquals(ScUpdater.Download.Failed(ScUpdater.Reason.NETWORK), r)
+        assertTrue(apks().isEmpty())                     // установщику ничего не отдано
+        assertEquals(body.size / 2L, File(dir, "dl.part").length())   // недокачанное осталось для докачки
     }
 
     @Test
     fun download_sizeDiffersFromChannel_isRejected() {
         val s = server { Triple(200, body, null) }
         val m = ScUpdater.parseMeta(metaJson(size = body.size + 5L))!!
-        assertEquals(ScUpdater.Download.Failed(ScUpdater.Reason.SIZE), ScUpdater.download(m, dir, listOf(s)))
+        assertEquals(ScUpdater.Download.Failed(ScUpdater.Reason.SIZE), ScUpdater.download(m, dir, listOf(s), pauseMs = 0))
     }
 
     @Test
@@ -171,16 +173,120 @@ class ScUpdaterTest {
         val bad = server { Triple(200, body.copyOf(10), null) }
         val good = server { Triple(200, body, null) }
         val m = ScUpdater.parseMeta(metaJson())!!
-        assertTrue(ScUpdater.download(m, dir, listOf(bad, good)) is ScUpdater.Download.Ok)
+        assertTrue(ScUpdater.download(m, dir, listOf(bad, good), pauseMs = 0) is ScUpdater.Download.Ok)
     }
 
     @Test
-    fun download_cancelled_removesPartialFile() {
+    fun download_cancelled_installsNothing_andKeepsPartForResume() {
         val s = server { Triple(200, body, null) }
         val m = ScUpdater.parseMeta(metaJson())!!
         var n = 0
-        val r = ScUpdater.download(m, dir, listOf(s), cancelled = { ++n > 1 })
+        val r = ScUpdater.download(m, dir, listOf(s), cancelled = { ++n > 3 }, pauseMs = 0)
         assertEquals(ScUpdater.Download.Cancelled, r)
-        assertTrue(dir.listFiles().orEmpty().isEmpty())
+        assertTrue(apks().isEmpty())
+    }
+
+    private fun apks() = dir.listFiles().orEmpty().filter { it.name.endsWith(".apk") }
+
+    /** Сервер с поддержкой Range: первый ответ обрывается на [cutAt] байтах, дальше отдаёт остаток кодом 206. */
+    private fun rangeServer(cutAt: Int, ranges: MutableList<String?>): String {
+        val ss = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        sockets.add(ss)
+        var first = true
+        Thread {
+            while (!ss.isClosed) {
+                val s = try { ss.accept() } catch (_: Exception) { break }
+                try {
+                    val inp = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                    inp.readLine()
+                    var range: String? = null
+                    while (true) {
+                        val l = inp.readLine().orEmpty()
+                        if (l.isEmpty()) break
+                        if (l.startsWith("Range:", true)) range = l.substringAfter(':').trim()
+                    }
+                    ranges.add(range)
+                    val out = s.getOutputStream()
+                    val from = range?.let { Regex("bytes=(\\d+)-").find(it)?.groupValues?.get(1)?.toInt() } ?: 0
+                    if (from > 0) {
+                        val rest = body.copyOfRange(from, body.size)
+                        out.write("HTTP/1.1 206 X\r\nContent-Length: ${rest.size}\r\nContent-Range: bytes $from-${body.size - 1}/${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(rest)
+                    } else {
+                        out.write("HTTP/1.1 200 X\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(if (first) body.copyOf(cutAt) else body)
+                        first = false
+                    }
+                    out.flush()
+                } catch (_: Exception) {
+                } finally { runCatching { s.close() } }
+            }
+        }.start()
+        return "http://127.0.0.1:${ss.localPort}/"
+    }
+
+    @Test
+    fun download_brokenMidway_resumesFromSameByte() {
+        val ranges = mutableListOf<String?>()
+        val s = rangeServer(cutAt = 120_000, ranges = ranges)
+        val m = ScUpdater.parseMeta(metaJson())!!
+        val r = ScUpdater.download(m, dir, listOf(s), pauseMs = 0)
+        assertTrue(r is ScUpdater.Download.Ok)
+        assertEquals(sha, ScUpdater.sha256Of((r as ScUpdater.Download.Ok).file))
+        assertEquals(listOf(null, "bytes=120000-"), ranges)     // второй запрос — с места обрыва, а не с нуля
+    }
+
+    @Test
+    fun download_resumesPartLeftByPreviousLaunch() {
+        // прошлый запуск скачал треть того же пакета (sha совпадает) — продолжаем, а не начинаем заново
+        File(dir, "dl.part").writeBytes(body.copyOf(100_000))
+        File(dir, "dl.part.id").writeText(sha)
+        val ranges = mutableListOf<String?>()
+        val s = rangeServer(cutAt = body.size, ranges = ranges)
+        val r = ScUpdater.download(ScUpdater.parseMeta(metaJson())!!, dir, listOf(s), pauseMs = 0)
+        assertTrue(r is ScUpdater.Download.Ok)
+        assertEquals(listOf<String?>("bytes=100000-"), ranges)
+    }
+
+    @Test
+    fun download_partOfAnotherVersion_isDiscarded() {
+        File(dir, "dl.part").writeBytes(ByteArray(100_000) { 7 })
+        File(dir, "dl.part.id").writeText("b".repeat(64))
+        val ranges = mutableListOf<String?>()
+        val s = rangeServer(cutAt = body.size, ranges = ranges)
+        val r = ScUpdater.download(ScUpdater.parseMeta(metaJson())!!, dir, listOf(s), pauseMs = 0)
+        assertTrue(r is ScUpdater.Download.Ok)
+        assertEquals(listOf<String?>(null), ranges)
+    }
+
+    @Test
+    fun download_alreadyDownloadedPackage_isReusedWithoutNetwork() {
+        File(dir, "SiberiaConnect-1.5.0.apk").writeBytes(body)
+        val r = ScUpdater.download(ScUpdater.parseMeta(metaJson())!!, dir, listOf("http://127.0.0.1:1/"), pauseMs = 0)
+        assertTrue(r is ScUpdater.Download.Ok)
+    }
+
+    @Test
+    fun parse_minAndArm64_andPickForDevice() {
+        val j = """{"version":"1.7.2","versionCode":4000807,"size":75000000,"sha256":"$sha","file":"SiberiaConnect-1.7.2.apk","min":4000807,
+            "arm64":{"file":"SiberiaConnect-1.7.2-arm64.apk","size":36000000,"sha256":"${"c".repeat(64)}"}}"""
+        val m = ScUpdater.parseMeta(j)!!
+        assertEquals(807, m.minCode)
+        assertTrue(ScUpdater.isForced(m, 806))
+        assertFalse(ScUpdater.isForced(m, 807))
+        val a = ScUpdater.forDevice(m, "arm64-v8a")
+        assertEquals("SiberiaConnect-1.7.2-arm64.apk", a.file)
+        assertEquals(36000000L, a.size)
+        assertEquals("c".repeat(64), a.sha256)
+        assertEquals(807, a.versionCode)
+        assertEquals("SiberiaConnect-1.7.2.apk", ScUpdater.forDevice(m, "armeabi-v7a").file)
+        assertEquals("SiberiaConnect-1.7.2.apk", ScUpdater.forDevice(m, null).file)
+        // старый формат: без min и arm64 — обновление по желанию, универсальный пакет
+        val old = ScUpdater.parseMeta(metaJson())!!
+        assertFalse(ScUpdater.isForced(old, 1))
+        assertEquals(old, ScUpdater.forDevice(old, "arm64-v8a"))
+        // вариант с небезопасным именем или без суммы игнорируется
+        val bad = ScUpdater.parseMeta(j.replace("SiberiaConnect-1.7.2-arm64.apk", "../x.apk"))!!
+        assertNull(bad.arm64)
     }
 }

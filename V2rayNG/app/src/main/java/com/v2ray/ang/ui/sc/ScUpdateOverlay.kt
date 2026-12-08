@@ -26,9 +26,17 @@ import com.v2ray.ang.ui.compose.SiberiaColors
 /**
  * Заставка обновления поверх главного экрана: «Проверяю обновления…», загрузка с прогрессом и кнопкой «Позже»,
  * подсказки про разрешение и подтверждение установки, сообщение об ошибке. Фаза Hidden — экрана нет.
+ * 1.7.2: при обязательном обновлении (state.forced) кнопок «Позже»/«Продолжить» нет — вместо них «Установить»/«Повторить»
+ * и запасной путь «Скачать в браузере».
  */
 @Composable
-fun ScUpdateOverlay(state: ScUpdateUiState, onLater: () -> Unit, onContinue: () -> Unit) {
+fun ScUpdateOverlay(
+    state: ScUpdateUiState,
+    onLater: () -> Unit,
+    onContinue: () -> Unit,
+    onRetry: () -> Unit = {},
+    onBrowser: () -> Unit = {},
+) {
     if (state.phase == UpdatePhase.Hidden) return
     Box(
         Modifier
@@ -56,15 +64,21 @@ fun ScUpdateOverlay(state: ScUpdateUiState, onLater: () -> Unit, onContinue: () 
                     )
                     LinearProgressIndicator(progress = { state.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = SiberiaColors.Accent)
                     Text(stringResource(R.string.sc_upd_progress, state.progress), color = SiberiaColors.Muted)
-                    OutlinedButton(onClick = onLater) { Text(stringResource(R.string.sc_upd_later)) }
+                    if (state.forced) Text(stringResource(R.string.sc_upd_required_note), color = SiberiaColors.Muted, textAlign = TextAlign.Center)
+                    else OutlinedButton(onClick = onLater) { Text(stringResource(R.string.sc_upd_later)) }
                 }
                 UpdatePhase.NeedPermission -> {
                     Text(stringResource(R.string.sc_upd_permission), color = SiberiaColors.Text, textAlign = TextAlign.Center)
-                    OutlinedButton(onClick = onLater) { Text(stringResource(R.string.sc_upd_later)) }
+                    if (!state.forced) OutlinedButton(onClick = onLater) { Text(stringResource(R.string.sc_upd_later)) }
                 }
                 UpdatePhase.InstallerOpen -> {
                     Text(stringResource(R.string.sc_upd_install), color = SiberiaColors.Text, textAlign = TextAlign.Center)
-                    OutlinedButton(onClick = onLater) { Text(stringResource(R.string.sc_upd_later)) }
+                    if (!state.forced) OutlinedButton(onClick = onLater) { Text(stringResource(R.string.sc_upd_later)) }
+                }
+                UpdatePhase.Required -> {
+                    Text(stringResource(R.string.sc_upd_required), color = SiberiaColors.Text, textAlign = TextAlign.Center)
+                    Button(onClick = onRetry) { Text(stringResource(R.string.sc_upd_install_btn)) }
+                    OutlinedButton(onClick = onBrowser) { Text(stringResource(R.string.sc_upd_browser)) }
                 }
                 UpdatePhase.Failed -> {
                     val msg = when (state.error) {
@@ -74,7 +88,10 @@ fun ScUpdateOverlay(state: ScUpdateUiState, onLater: () -> Unit, onContinue: () 
                         else -> R.string.sc_upd_err_network
                     }
                     Text(stringResource(msg), color = SiberiaColors.Err, textAlign = TextAlign.Center)
-                    Button(onClick = onContinue) { Text(stringResource(R.string.sc_upd_continue)) }
+                    if (state.forced) {
+                        Button(onClick = onRetry) { Text(stringResource(R.string.sc_upd_retry)) }
+                        OutlinedButton(onClick = onBrowser) { Text(stringResource(R.string.sc_upd_browser)) }
+                    } else Button(onClick = onContinue) { Text(stringResource(R.string.sc_upd_continue)) }
                 }
                 UpdatePhase.Hidden -> Unit
             }

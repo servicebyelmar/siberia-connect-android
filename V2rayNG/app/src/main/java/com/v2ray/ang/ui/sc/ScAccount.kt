@@ -70,6 +70,11 @@ class ScAccount(private val prefs: SharedPreferences, private val did: () -> Str
             c.readTimeout = 8000
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
+            // 1.7.2: версия приложения — сервер по ней решает, не пора ли обязательно обновиться (без неё считает сборку старой)
+            // (у ТВ-сборки свой продукт и свой номер версии — помечаем её отдельно, чтобы правило телефона её не задевало)
+            val product = if (com.v2ray.ang.BuildConfig.APPLICATION_ID.endsWith(".tv")) "SiberiaConnectTV" else "SiberiaConnectAndroid"
+            c.setRequestProperty("User-Agent", "$product/${com.v2ray.ang.BuildConfig.VERSION_NAME}")
+            c.setRequestProperty("X-App-Ver", com.v2ray.ang.BuildConfig.VERSION_NAME)
             if (!auth.isNullOrEmpty()) c.setRequestProperty("X-App-Token", auth)
             // trial_guard_v1: стабильный аппаратный отпечаток в каждом запросе авторизации/статуса (не зависит от выхода из аккаунта)
             if (!body.has("hw") && ScSecureStore.hw.isNotEmpty()) body.put("hw", ScSecureStore.hw)

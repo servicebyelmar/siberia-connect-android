@@ -611,4 +611,9 @@
     <string name="sc_upd_err_rejected">The update did not pass verification and was discarded.</string>
     <string name="sc_upd_err_installer">Could not open the Android installer.</string>
     <string name="sc_upd_continue">Continue</string>
+    <string name="sc_upd_required">This version is no longer supported. Install the update to keep using Siberia Connect — your login and settings will stay.</string>
+    <string name="sc_upd_required_note">The update is required: the old version no longer connects.</string>
+    <string name="sc_upd_install_btn">Install</string>
+    <string name="sc_upd_retry">Try again</string>
+    <string name="sc_upd_browser">Download in browser</string>
 </resources>
