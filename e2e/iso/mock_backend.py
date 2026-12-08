@@ -78,6 +78,8 @@ class H(BaseHTTPRequestHandler):
         self._rec(b)
         if p.endswith("/v1/device") or p.endswith("/v1/activate"):
             t = "e2e-" + uuid.uuid4().hex
+            log({"t": round(time.time(), 2), "event": "issued", "tok": hashlib.sha256(t.encode()).hexdigest()[:12],
+                 "did": hashlib.sha256(str(b.get("did", "")).encode()).hexdigest()[:12]})
             return self._send(200, {"ok": True, "token": t, "code": "E2E-ISO", "status": status_obj()})
         if p.endswith("/v1/status"):
             return self._send(200, {"ok": True, "status": status_obj()})

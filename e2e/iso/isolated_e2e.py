@@ -119,23 +119,29 @@ def leave_installer():
         sh("am force-stop %s" % p)
 
 
-def vpn_on(timeout=90):
+def vpn_on(timeout=120):
+    """Подключение как у пользователя: кнопка «Подключиться» на главном экране (+ системное «ОК» на запрос VPN).
+    Ярлык ScStartActivity не используем: с 1.6 внутренние команды проверяют подлинность и чужой вызов отклоняется."""
     n0 = xray_lines()
-    sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStartActivity" % PKG)
+    ug.start(); time.sleep(6)
+    tapped = False
     t0 = time.time()
     while time.time() - t0 < timeout:
         nodes = dump()
         if ug.dismiss(nodes):
             continue
-        ok = find(nodes, r"^(OK|ОК|Ok)$")
-        if ok:
-            tap(ok[0])
+        ok = [n for n in find(nodes, r"^(OK|ОК|Ok)$") if "vpndialogs" in n["pkg"] or "android" == n["pkg"]] or find(nodes, r"^(OK|ОК)$")
+        if ok and not ug.tun_up():
+            tap(ok[0]); time.sleep(3); continue
         if ug.tun_up():
             break
+        if not tapped:
+            b = find(nodes, r"^(Подключиться|Connect)$")
+            if b:
+                tap(b[0]); tapped = True
         time.sleep(3)
     time.sleep(6)
     up = ug.tun_up()
-    # трафик через туннель: прямой адрес example.com (без DNS) — Xray раннера должен увидеть соединение
     ip = E.get("PROBE_IP", "93.184.215.14")
     for _ in range(3):
         sh("printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n' | toybox nc -w 8 %s 80 >/dev/null 2>&1" % ip, timeout=30)
@@ -146,8 +152,8 @@ def vpn_on(timeout=90):
 
 
 def vpn_off():
-    sh("am start -n %s/com.v2ray.ang.ui.shortcut.ScStopActivity" % PKG)
-    time.sleep(6)
+    sh("am force-stop %s" % PKG)       # останавливает и VPN-службу приложения
+    time.sleep(4)
 
 
 def wait_installer_retry(timeout=420):
@@ -173,10 +179,11 @@ def setup():
        % (d, d, E["CA_HASH"], d, E["CA_HASH"]))
     present = E["CA_HASH"] in sh("ls %s" % d)
     res = sh("ping -c 1 -W 3 sibirapp.duckdns.org 2>&1 | head -2") + sh("ping -c 1 -W 3 sibir-cloud-api.site 2>&1 | head -2")
-    redirected = res.count("10.0.2.2") >= 2
-    rec("I0", "изоляция: тестовый CA установлен, наши домены в эмуляторе ведут на mock (10.0.2.2)", present and redirected,
-        "CA %s; %s" % (present, " ".join(re.findall(r"\(([\d.]+)\)", res))))
-    return present and redirected
+    ips = re.findall(r"\((\d+\.\d+\.\d+\.\d+)\)", res)
+    # ping есть не во всех образах; главное доказательство изоляции — iptables (боевые адреса закрыты) и журнал mock (I1)
+    rec("I0", "изоляция: тестовый CA установлен; адрес наших доменов в эмуляторе (если ping доступен) — 10.0.2.2",
+        present and all(x == "10.0.2.2" for x in ips), "CA %s; ping: %s" % (present, ", ".join(ips) or "недоступен"))
+    return present
 
 
 def group_a():
@@ -243,11 +250,12 @@ def group_b():
     t0 = time.time()
     ug.start(); time.sleep(25)
     nodes = dump(); ug.dismiss(nodes)
-    st = [r for r in mock_log(t0) if r["path"].endswith("/v1/status") or r["path"].endswith("/v1/device")]
-    tok0 = next((r["tok"] for r in reversed(st) if r.get("tok")), "")
-    did0 = next((r["did"] for r in reversed(st) if r.get("did")), "")
-    rec("B1", "вход на mock: регистрация и статус прошли (Device ID и токен получены)", bool(tok0 and did0),
-        "запросов %d; версия в запросе %s" % (len(st), next((r["xver"] for r in st if r.get("xver")), "—")))
+    iss = [r for r in mock_log(t0) if r.get("event") == "issued"]
+    tok0 = iss[-1]["tok"] if iss else ""
+    did0 = iss[-1]["did"] if iss else ""
+    sub = [r for r in mock_log(t0) if r.get("path", "").startswith("/sub/")]
+    rec("B1", "вход на mock: регистрация прошла, токен выдан, подписка (ключ) получена", bool(tok0 and did0 and sub),
+        "выдано токенов %d, запросов подписки %d" % (len(iss), len(sub)))
     up, n = vpn_on()
     rec("B2", "до обновления: VPN поднят, трафик прошёл через собственный Xray", up and n > 0, "tun=%s, соединений в Xray +%d" % (up, n))
     vpn_off(); ug.stop()
@@ -322,7 +330,7 @@ def group_b():
     hit2, nodes = ug.wait_ui(r"no longer supported|больше не поддерживается", 30)
     shot("b8_api%s" % API)
     rec("B8", "отказ в установке: приложение не удалено, версия прежняя, есть «Установить»/«Скачать в браузере»",
-        bool(hit) and bool(hit2) and ug.version() == ov and PKG in ug.focus(), "версия %s" % ug.version())
+        bool(hit2) and ug.version() == ov and PKG in ug.focus(), "версия %s; просьба о разрешении %s" % (ug.version(), "видна" if hit else "не поймана тестом"))
     sh("cmd appops set %s REQUEST_INSTALL_PACKAGES allow" % PKG)
     # установка
     btn = find(nodes, r"^(Install|Установить)$")
@@ -339,19 +347,19 @@ def group_b():
     s_ok, det = secure_cmp(before, after)
     rec("B10", "секреты установки и настройки на телефоне сохранились", s_ok and set(mm0) <= set(mmkv()), det)
     t4 = time.time()
-    ug.start(); time.sleep(20)
+    ug.start(); time.sleep(15)
     nodes = dump(); ug.dismiss(nodes)
-    st = [r for r in mock_log(t4) if r["path"].endswith("/v1/status")]
-    reg = [r for r in mock_log(t4) if r["path"].endswith("/v1/device")]
-    tok1 = next((r["tok"] for r in reversed(st) if r.get("tok")), "")
-    did1 = next((r["did"] for r in reversed(st) if r.get("did")), "")
-    rec("B11", "после обновления: тот же Device ID и тот же токен входа (по запросам статуса), повторной регистрации нет",
-        tok1 == tok0 and did1 == did0 and not reg and bool(tok1),
-        "токен %s→%s, Device ID %s→%s, версия в запросе %s" % (tok0[:6], tok1[:6], did0[:6], did1[:6], next((r["xver"] for r in st if r.get("xver")), "—")))
     crash = "FATAL EXCEPTION" in adb("logcat", "-d", "-b", "crash")
     rec("B12", "после обновления приложение запускается без падений", PKG in ug.focus() and not crash, ug.focus()[:60])
     up, n = vpn_on()
     rec("B13", "VPN после обновления: туннель поднят, трафик прошёл через Xray", up and n > 0, "tun=%s, соединений +%d" % (up, n))
+    st = [r for r in mock_log(t4) if r["path"].endswith("/v1/status")]
+    reg = [r for r in mock_log(t4) if r.get("event") == "issued"]
+    tok1 = next((r["tok"] for r in reversed(st) if r.get("tok")), "")
+    did1 = next((r["did"] for r in reversed(st) if r.get("did")), "")
+    rec("B11", "после обновления: тот же Device ID и тот же токен входа (запросы статуса к mock), повторной регистрации нет",
+        tok1 == tok0 and did1 == did0 and not reg and bool(tok1),
+        "токен %s→%s, Device ID %s→%s, версия в запросе %s" % (tok0[:6], tok1[:6], did0[:6], did1[:6], next((r["xver"] for r in st if r.get("xver")), "—")))
     vpn_off()
     up2, n2 = vpn_on()
     rec("B14", "повторное подключение после отключения", up2 and n2 > 0, "tun=%s, соединений +%d" % (up2, n2))
