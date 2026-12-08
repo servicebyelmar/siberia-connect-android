@@ -408,9 +408,21 @@ def group_b():
     ug.stop()
     sh("cmd appops set %s REQUEST_INSTALL_PACKAGES deny" % PKG)
     ug.start()
-    hit, _ = ug.wait_ui(r"Allow installing from Siberia|Разрешите установку", 120)
-    time.sleep(3); sh("input keyevent KEYCODE_BACK"); time.sleep(4)
+    # приложение просит разрешение и открывает системные настройки «Установка неизвестных приложений»
+    hit, _ = ug.wait_ui(r"Allow installing from Siberia|Разрешите установку|Install unknown apps|Allow from this source|"
+                        r"Установка неизвестных|Разрешить установку|Разрешить из этого", 180)
+    t = time.time()
+    while time.time() - t < 20 and "settings" not in ug.focus().lower():
+        time.sleep(1)
+    if "settings" in ug.focus().lower():
+        sh("input keyevent KEYCODE_BACK"); time.sleep(4)       # из настроек — назад, НЕ разрешая
     hit2, nodes = ug.wait_ui(r"no longer supported|больше не поддерживается", 30)
+    if not hit2:                    # человек оказался на домашнем экране — открывает приложение снова
+        ug.start()
+        hit2, nodes = ug.wait_ui(r"no longer supported|больше не поддерживается|Allow installing|Разрешите установку", 120)
+        if hit2 and "settings" in ug.focus().lower():
+            sh("input keyevent KEYCODE_BACK"); time.sleep(4)
+            hit2, nodes = ug.wait_ui(r"no longer supported|больше не поддерживается", 30)
     shot("b8_api%s" % API)
     rec("B8", "отказ в установке: приложение не удалено, версия прежняя, есть «Установить»/«Скачать в браузере»",
         bool(hit2) and ug.version() == ov and PKG in ug.focus(), "версия %s; просьба о разрешении %s" % (ug.version(), "видна" if hit else "не поймана тестом"))
