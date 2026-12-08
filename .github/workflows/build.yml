@@ -197,10 +197,12 @@ jobs:
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew assemblePlaystoreMobileRelease -PscVersionCode=${{ inputs.sc_version_code }} -PscVersionName=${{ inputs.sc_version_name }} -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
+        # e2e-ветка 1.7.2: тот же код с меньшей версией (800) — «прежняя» сборка для проверки обновлятора; никуда не публикуется
+        if [ "$GITHUB_REF" = "refs/heads/release/android-1.7.2-e2e" ]; then VC=800; VN=1.7.2-e2e; else VC="${{ inputs.sc_version_code }}"; VN="${{ inputs.sc_version_name }}"; fi
+        ./gradlew assemblePlaystoreMobileRelease -PscVersionCode=$VC -PscVersionName=$VN -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
     
     - name: Hand over signed APK to a branch (NOT a GitHub release)
-      if: ${{ success() }}
+      if: ${{ success() && github.ref != 'refs/heads/release/android-1.7.2-e2e' }}
       run: |
         APK=$(ls ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/SiberiaConnect_*_universal.apk | head -n1)
         cd ${{ github.workspace }}
@@ -493,3 +495,86 @@ jobs:
           name: netrules-e2e-flagoff
           path: e2e_out
           if-no-files-found: ignore
+
+  # 1.7.2 (08.12.2026): обновление в эмуляторах Android 9/10/14/15/16 по боевому каналу — e2e/update_172_e2e.py.
+  # Только ветка release/android-1.7.2-e2e. Результаты (без токенов/IP) — в ветку e2e-results-<run>-api<N>.
+  update-172-e2e:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/release/android-1.7.2-e2e' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 29, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Download e2e build (1.7.2 code, versionCode 800)
+        uses: actions/download-artifact@v8
+        with:
+          name: universal-apk
+          path: apks/e2e
+
+      - name: Fetch public APKs and verify signatures (apksigner)
+        run: |
+          mkdir -p e2e_out && cd apks
+          cp "$(find e2e -name '*.apk' | head -1)" e2e.apk
+          curl -fsS https://sibir-cloud-api.site/dl/version.json -o version.json
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect-1.6.1.apk -o old161.apk
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect-1.7.2.apk -o new.apk
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect-1.7.2-arm64.apk -o new_arm64.apk
+          python3 - <<'PY'
+          import json, hashlib
+          v = json.load(open("version.json"))
+          assert hashlib.sha256(open("new.apk", "rb").read()).hexdigest() == v["sha256"], "sha new"
+          assert hashlib.sha256(open("new_arm64.apk", "rb").read()).hexdigest() == v["arm64"]["sha256"], "sha arm64"
+          print("канал:", v["version"], v["versionCode"], "min", v.get("min"))
+          PY
+          AS=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          for f in old161.apk new.apk new_arm64.apk e2e.apk; do
+            $AS verify --print-certs "$f" | tee -a ../e2e_out/signatures.txt
+            c=$($AS verify --print-certs "$f" | grep -i "certificate SHA-256 digest" | head -1 | awk '{print $NF}')
+            echo "$f $c" | tee -a ../e2e_out/signatures.txt
+            [ "$c" = "b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836" ] || { echo "::error::$f подписан не боевым ключом: $c"; exit 1; }
+          done
+
+      - name: Emulator API ${{ matrix.api }} and scenarios
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OLD161_APK: ${{ github.workspace }}/apks/old161.apk
+          E2E_APK: ${{ github.workspace }}/apks/e2e.apk
+          NEW_APK: ${{ github.workspace }}/apks/new.apk
+          OUT: ${{ github.workspace }}/e2e_out
+          API: ${{ matrix.api }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          ram-size: 4096M
+          disk-size: 8G
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -dns-server 8.8.8.8,1.1.1.1
+          script: python3 e2e/update_172_e2e.py
+
+      - name: E2E summary (annotations)
+        if: always()
+        env:
+          OUT: ${{ github.workspace }}/e2e_out
+        run: python3 e2e/summary.py "API ${{ matrix.api }}" || true
+
+      - name: Results to branch e2e-results-<run>-api<N>
+        if: always()
+        run: |
+          git config user.name ci-bot; git config user.email ci@example.invalid
+          B=e2e-results-${GITHUB_RUN_NUMBER}-api${{ matrix.api }}
+          git checkout -q --orphan "$B"
+          git rm -rf -q --cached . >/dev/null 2>&1 || true
+          git add -f e2e_out && git commit -q -m "e2e 1.7.2 API ${{ matrix.api }}" && git push origin HEAD:refs/heads/$B
