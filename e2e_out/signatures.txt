@@ -1,0 +1,20 @@
+V2 Signer: certificate DN: CN=Siberia Connect, O=Siberia Connect, C=RU
+V2 Signer: certificate SHA-256 digest: b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
+V2 Signer: certificate SHA-1 digest: e91a321e4e47df446cea884589516af8605883b3
+V2 Signer: certificate MD5 digest: dd376512202824d93ea7305c044aecc4
+old161.apk b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
+V2 Signer: certificate DN: CN=Siberia Connect, O=Siberia Connect, C=RU
+V2 Signer: certificate SHA-256 digest: b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
+V2 Signer: certificate SHA-1 digest: e91a321e4e47df446cea884589516af8605883b3
+V2 Signer: certificate MD5 digest: dd376512202824d93ea7305c044aecc4
+new.apk b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
+V2 Signer: certificate DN: CN=Siberia Connect, O=Siberia Connect, C=RU
+V2 Signer: certificate SHA-256 digest: b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
+V2 Signer: certificate SHA-1 digest: e91a321e4e47df446cea884589516af8605883b3
+V2 Signer: certificate MD5 digest: dd376512202824d93ea7305c044aecc4
+new_arm64.apk b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
+V2 Signer: certificate DN: CN=Siberia Connect, O=Siberia Connect, C=RU
+V2 Signer: certificate SHA-256 digest: b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
+V2 Signer: certificate SHA-1 digest: e91a321e4e47df446cea884589516af8605883b3
+V2 Signer: certificate MD5 digest: dd376512202824d93ea7305c044aecc4
+e2e.apk b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836
