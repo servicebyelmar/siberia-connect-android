@@ -1,0 +1,35 @@
+10.0.2.2
+боевой 148.135.184.165 закрыт
+боевой 77.105.147.106 закрыт
+== попытки соединений с боевыми адресами (iptables REJECT, пакетов):
+148.135.184.165 1
+77.105.147.106 1
+== запросов к mock: 58
+== DNS: наших доменов отдано на 10.0.2.2: 34
+== соединений в собственном Xray: 16
+== журнал Xray (ошибки):
+Xray 26.11.9 (Xray, Penetrates Everything.) 676eaf6 (go1.27.3 linux/amd64)
+A unified platform for anti-censorship.
+2026/12/08 18:04:33.366847 [Info] infra/conf/serial: Reading config: &{Name:xray.json Format:json}
+2026/12/08 18:04:33.368146 [Warning] core: Xray 26.11.9 started
+Xray 26.11.9 (Xray, Penetrates Everything.) 676eaf6 (go1.27.3 linux/amd64)
+A unified platform for anti-censorship.
+2026/12/08 18:04:33.366847 [Info] infra/conf/serial: Reading config: &{Name:xray.json Format:json}
+2026/12/08 18:04:33.368146 [Warning] core: Xray 26.11.9 started
+1 - cut
+1 - issued
+1 - mock started
+8 sibir-cloud-api.ru /app/api/v1/netrules
+2 sibir-cloud-api.site /dl/SiberiaConnect-1.7.2.apk
+1 sibir-cloud-api.site /dl/SiberiaConnect-1.7.3.apk
+3 sibir-cloud-api.site /dl/version.json
+6 sibirapp.duckdns.org /app/api/me
+1 sibirapp.duckdns.org /app/api/v1/device
+5 sibirapp.duckdns.org /app/api/v1/netrules
+6 sibirapp.duckdns.org /app/api/v1/nodes/rank
+1 sibirapp.duckdns.org /app/api/v1/status
+3 sibirapp.duckdns.org /app/dl/SiberiaConnect-1.7.3.apk
+7 sibirapp.duckdns.org /app/dl/version.json
+5 sibirapp.duckdns.org /app/season.json
+5 sibirapp.duckdns.org /favicon.ico
+2 sibirapp.duckdns.org /sub/e2e-iso
