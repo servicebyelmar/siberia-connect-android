@@ -25,8 +25,41 @@ MOCK, XLOG, OUT, API = E["MOCK_DIR"], E["XRAY_LOG"], ug.OUT, E.get("API", "?")
 INSTALL_BTN = r"^(Update|Install|Обновить|Установить|UPDATE|INSTALL)$"
 CANCEL_BTN = r"^(Cancel|Отмена|CANCEL|ОТМЕНА)$"
 DATA = "/data/data/%s" % PKG
-sh, adb, dump, find, tap, shot, log = ug.sh, ug.adb, ug.dump, ug.find, ug.tap, ug.shot, ug.log
+sh, adb, find, tap, shot, log = ug.sh, ug.adb, ug.find, ug.tap, ug.shot, ug.log
 RES = ug.RES
+ANR_SEEN = []
+_dump0 = ug.dump
+
+
+def dump():
+    """Как ug.dump, но системное окно «… isn't responding» ЧУЖОГО приложения (лаунчер эмулятора) закрывается «Подождать».
+    Окно о нашем приложении не трогаем — оно станет провалом проверки."""
+    nodes = _dump0()
+    txt = " ".join(n["text"] for n in nodes)
+    m = re.search(r"(.+?) isn't responding|(.+?) не отвечает", txt)
+    if m and "Siberia" not in (m.group(0) or ""):
+        w = find(nodes, r"^(Wait|Подождать|WAIT)$")
+        if w:
+            ANR_SEEN.append(m.group(0)[:60]); tap(w[0]); time.sleep(2)
+            nodes = _dump0()
+    return nodes
+
+
+ug.dump = dump        # помощники ug (wait_ui, wait_installer, …) тоже пользуются этим вариантом
+
+
+def start_app(tries=3):
+    """Запуск явной командой и проверка, что приложение действительно на экране (monkey на медленном эмуляторе промахивался)."""
+    for _ in range(tries):
+        sh("am start -W -n %s/com.v2ray.ang.ui.sc.ScActivity" % PKG, timeout=60)
+        time.sleep(3)
+        if PKG in ug.focus():
+            return True
+        dump()
+    return PKG in ug.focus()
+
+
+ug.start = start_app
 
 
 def rec(sid, title, ok, detail="", status=None):
@@ -357,7 +390,10 @@ def group_b():
     full = [r for r in mock_log(t3) if r.get("apk") and r.get("start", 0) == 0]
     got = sh("sha256sum %s/cache/updates/%s 2>/dev/null" % (DATA, ch["file"])).split()
     rec("B7", "испорченный файл с подменённой отметкой отброшен, пакет скачан заново и совпал с суммой канала",
-        bool(b) and len(full) >= 1 and bool(got) and got[0] == ch["sha256"], "новых полных загрузок %d" % len(full))
+        bool(b) and len(full) >= 1 and bool(got) and got[0] == ch["sha256"],
+        "новых полных загрузок %d; установщик %s; сумма файла %s" % (len(full), "открыт" if b else "НЕ открыт", (got[0][:12] + ("=канал" if got[0] == ch["sha256"] else "≠канал")) if got else "файла нет"))
+    if not b:
+        ug.diag("b7")
     if b:
         c = find(nodes, CANCEL_BTN)
         if c:
@@ -428,6 +464,7 @@ def main():
         open(os.path.join(OUT, "logcat_updater.txt"), "w", encoding="utf-8").write(adb("logcat", "-d", "-s", "ScUpdater:I", "ScUpdater:W"))
         hosts = sorted({r.get("host", "") for r in mock_log(0) if r.get("host")})
         rec("I1", "все обращения приложения пришли на mock (хосты)", bool(hosts), ", ".join(hosts))
+        rec("I2", "системные окна «не отвечает» чужих процессов эмулятора, закрытые тестом: %d" % len(ANR_SEEN), True, "; ".join(sorted(set(ANR_SEEN))))
         json.dump({"api": API, "results": RES}, open(os.path.join(OUT, "results.json"), "w"), ensure_ascii=False, indent=1)
         with open(os.path.join(OUT, "results.txt"), "w", encoding="utf-8") as f:
             for r in RES:
