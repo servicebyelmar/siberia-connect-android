@@ -1,0 +1,103 @@
+{
+ "api": "34",
+ "results": [
+  {
+   "id": "I0",
+   "title": "изоляция: тестовый CA установлен; адрес наших доменов в эмуляторе (если ping доступен) — 10.0.2.2",
+   "ok": true,
+   "detail": "CA True; ping: 10.0.2.2, 10.0.2.2",
+   "status": "OK"
+  },
+  {
+   "id": "A1",
+   "title": "Android 34: официальный 1.6.1 установлен",
+   "ok": true,
+   "detail": "Performing Streamed Install\nSuccess",
+   "status": "OK"
+  },
+  {
+   "id": "A2",
+   "title": "1.6.1 создал Device ID и секреты установки (sc_secure), данные есть",
+   "ok": true,
+   "detail": "файлы AwOriginVisitLoggerPrefs.xml, WebViewChromiumPrefs.xml, sc_app.xml, sc_secure.xml; mmkv 8",
+   "status": "OK"
+  },
+  {
+   "id": "A3",
+   "title": "1.6.1 открыл установщик для 1.7.2",
+   "ok": false,
+   "detail": "экран: Pixel Launcher isn't responding Close app Wait",
+   "status": "FAIL"
+  },
+  {
+   "id": "A4",
+   "title": "опубликованный 1.7.2 установлен поверх вручную (как «Скачать в браузере»), время первой установки прежнее",
+   "ok": true,
+   "detail": "версия 1.7.2",
+   "status": "OK"
+  },
+  {
+   "id": "A5",
+   "title": "Device ID и секреты установки сохранились (зашифрованные записи не пропали)",
+   "ok": true,
+   "detail": "ключей до 6, после 6, без изменений 4, пропало 0",
+   "status": "OK"
+  },
+  {
+   "id": "A6",
+   "title": "настройки и данные (shared_prefs, MMKV) на месте",
+   "ok": true,
+   "detail": "пропало 0; mmkv 8 → 8",
+   "status": "OK"
+  },
+  {
+   "id": "A7",
+   "title": "опубликованный 1.7.2 запускается без падений (вход в изоляции недоступен — API закреплён)",
+   "ok": false,
+   "detail": "mCurrentFocus=null\nFailed to write while dumping service win",
+   "status": "FAIL"
+  },
+  {
+   "id": "B0",
+   "title": "тестовая сборка прежней версии (код 1.7.3, versionCode 800) установлена",
+   "ok": true,
+   "detail": "версия 1.7.3-e2e-old",
+   "status": "OK"
+  },
+  {
+   "id": "B1",
+   "title": "вход на mock: регистрация прошла, токен выдан, подписка (ключ) получена",
+   "ok": true,
+   "detail": "выдано токенов 1, запросов подписки 2",
+   "status": "OK"
+  },
+  {
+   "id": "B2",
+   "title": "до обновления: VPN поднят, трафик прошёл через собственный Xray",
+   "ok": false,
+   "detail": "tun=False, соединений в Xray +0",
+   "status": "FAIL"
+  },
+  {
+   "id": "B3",
+   "title": "обязательный режим (min в канале): идёт загрузка, кнопки «Позже» нет",
+   "ok": false,
+   "detail": "Pixel Launcher isn't responding Close app Wait",
+   "status": "FAIL"
+  },
+  {
+   "id": "B4",
+   "title": "обрыв сервером на 15 МБ и пропажа сети на 20 с: загрузка продолжилась с места обрыва (Range), установщик открыт",
+   "ok": false,
+   "detail": "запросов файла 3, докачки с 15.0 МБ",
+   "status": "FAIL"
+  },
+  {
+   "id": "I1",
+   "title": "все обращения приложения пришли на mock (хосты)",
+   "ok": true,
+   "detail": "sibir-cloud-api.ru:9443, sibir-cloud-api.site, sibirapp.duckdns.org",
+   "status": "OK"
+  }
+ ]
+}
