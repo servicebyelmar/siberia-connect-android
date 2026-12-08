@@ -703,7 +703,7 @@ function plansHtml(){
   });
   h+='</div>'+(me.discount?'<p class="note">Ваша скидка −'+me.discount+'% уже учтена.</p>':'');
   h+='<div class="stack">'+(me.rub_enabled!==false?'<button type="button" class="btn" data-a="payRub"'+(cur&&!PL.busy?'':' disabled')+'>Картой РФ'+(cur?' — '+rub(cur.rub):'')+'</button>':'')
-    +'<button type="button" class="btn ghost" data-a="payCrypto"'+(cur&&!PL.busy?'':' disabled')+'>Криптовалютой</button></div>'
+    +'</div>'
     +(PL.err?'<p class="note" style="color:#ff9aa8">'+esc(PL.err)+'</p>':'')
     +'<p class="note">Оплата откроется в браузере. После оплаты вернитесь в приложение — срок продлится сам, обычно за минуту. Ключ останется тем же.</p>';
   return h;
@@ -715,7 +715,7 @@ function payGo(method, btn){
     if(r&&r.ok&&r.url){ nat('openExternal',r.url); toast('Открываю страницу оплаты'); setTimeout(function(){ ask(); },30000); }
     else PL.err=(r&&r.error)||'Не получилось создать оплату';
     renderSettings(); };
-  if(method==='rub') apiPost('pay',{code:PL.code,method:'rub'},done); else apiPost('crypto/pay',{code:PL.code},done);
+  apiPost('pay',{code:PL.code,method:'rub'},done);
 }
 var BS={ref:null,busy:false,msg:''};
 function loadBonus(){ BS.busy=true; apiX('ref',{},function(r){ BS.busy=false; BS.ref=r&&r.ok?r:null; if(S.sub==='bonus') renderSettings(); }); }
@@ -854,7 +854,7 @@ document.addEventListener('click',function(e){
     case 'appsSave': var set=appsState.list.filter(function(x){return x.sel;}).map(function(x){return x.pkg;}); nat('setDirect',appsState.on,JSON.stringify(set)); closeSheet(); toast(S.state==='on'?'Применяю — VPN перезапустится':'Сохранено'); setTimeout(renderSettings,200); break;
     case 'pmode': PL.mode=t.getAttribute('data-v'); PL.code=''; renderSettings(); break;
     case 'pick': PL.code=t.getAttribute('data-v'); renderSettings(); break;
-    case 'payRub': case 'payCrypto': payGo(a==='payRub'?'rub':'crypto',t); break;
+    case 'payRub': payGo('rub',t); break;
     case 'goPlans': openPlans(); break;
     case 'refcopy': if(BS.ref&&BS.ref.link){ nat('copyText',BS.ref.link); toast('Ссылка скопирована'); } break;
     case 'promoGo': promoGo(t); break;

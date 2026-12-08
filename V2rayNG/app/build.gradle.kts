@@ -15,7 +15,7 @@ android {
         minSdk = 24
         targetSdk = 37
         // E2E: сборка «прежней» версии для проверки обновления — -PscVersionCode=… -PscVersionName=… (по умолчанию — релизные значения)
-        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 804
+        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 805
         versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.0"
         // netrules_v1: «живые» правила обхода, замеры и советы по операторам. ТЕСТОВАЯ ветка: по умолчанию включено.
         // Перед общим релизом значение по умолчанию меняется только по решению владельца. Сборка с -PscNetRules=false
