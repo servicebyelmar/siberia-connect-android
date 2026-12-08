@@ -119,7 +119,7 @@ h2{font-size:1rem;font-weight:700;color:var(--mut);margin:1.5rem 0 .5rem}
 .plan{display:flex;justify-content:space-between;align-items:center;width:100%;padding:.85rem var(--gut);border-top:1px solid var(--line);text-align:left}.plan:first-child{border-top:0}
 .plan.on{background:rgba(125,211,252,.08)}.plan .t b{display:block}.plan .t span{color:var(--mut);font-size:.85rem}.plan .pr{font-weight:700;white-space:nowrap}.plan .pr s{color:var(--mut);font-weight:400;margin-right:.35rem}
 .stack{display:flex;flex-direction:column;gap:.5rem;margin-top:.75rem}.stack .btn{width:100%}
-.agrid{display:grid;grid-template-columns:repeat(7,1fr);gap:.35rem;padding:var(--gut)}.agrid button{aspect-ratio:1;border-radius:9px;background:var(--panel2);color:var(--mut);font-weight:600;font-size:.85rem}
+.agrid{display:grid;grid-template-columns:repeat(7,1fr);gap:.35rem;padding:var(--gut)}.agrid button{aspect-ratio:1;border-radius:9px;display:grid;place-items:center;padding:0;background:var(--panel2);color:var(--mut);font-weight:600;font-size:.85rem}
 .agrid button.opened{background:rgba(125,211,252,.18);color:var(--tx)}.agrid button.today{background:var(--ice);color:#04121f}.agrid button.missed{opacity:.35}
 .chat{display:flex;flex-direction:column;gap:.45rem;padding:var(--gut);max-height:50vh;overflow-y:auto}.cm{max-width:85%;padding:.55rem .75rem;border-radius:12px;background:var(--panel2);font-size:.92rem;white-space:pre-wrap;overflow-wrap:anywhere}
 .cm.me{align-self:flex-end;background:rgba(125,211,252,.16)}.cm small{display:block;color:var(--mut);font-size:.75rem;margin-top:.2rem}
@@ -134,7 +134,26 @@ h2{font-size:1rem;font-weight:700;color:var(--mut);margin:1.5rem 0 .5rem}
 @keyframes nyblink{50%{opacity:.35}}
 .nychip{display:flex;align-items:center;justify-content:center;gap:.4rem;margin:.6rem auto 0;padding:.5rem 1rem;border-radius:999px;background:rgba(255,90,90,.12);border:1px solid rgba(255,120,120,.45);color:#ffd9d9;font-weight:700;font-size:.92rem}
 .nychip[hidden]{display:none}
-@media (prefers-reduced-motion:reduce){#ny-snow{display:none}#ny-garland b{animation:none}}
+/* advent_v3 «Ледяное окошко»: плашка видна, только когда окошко можно открыть; после подарка тает */
+.nychip.gift{background:linear-gradient(135deg,rgba(255,217,138,.22),rgba(255,127,166,.18) 60%,rgba(183,155,255,.2));border-color:rgba(255,217,138,.6);color:#fff3cf;box-shadow:0 0 18px rgba(255,217,138,.18)}
+.nychip.in{animation:nychipin .9s cubic-bezier(.2,.9,.25,1.25) both,nyglow 2.4s ease-in-out .9s infinite}
+@keyframes nychipin{0%{transform:translateY(-16px) scale(.8);opacity:0}70%{transform:translateY(2px) scale(1.04);opacity:1}100%{transform:none}}
+@keyframes nyglow{0%,100%{box-shadow:0 0 0 0 rgba(255,217,138,.45)}50%{box-shadow:0 0 0 8px rgba(255,217,138,0)}}
+.nychip.out{animation:nychipout .7s ease-in forwards;pointer-events:none}
+@keyframes nychipout{0%{transform:scale(1);opacity:1}35%{transform:scale(1.06)}100%{transform:scale(.4) translateY(-14px);filter:blur(5px) brightness(1.8);opacity:0}}
+.agrid button.today{background:linear-gradient(135deg,#ffe6a3,#ff9fb8 55%,#b79bff);color:#2a1230;font-weight:800}
+.agrid button.flip{animation:nyflip .7s cubic-bezier(.3,.7,.3,1) both}
+@keyframes nyflip{0%{transform:perspective(300px) rotateY(0)}50%{transform:perspective(300px) rotateY(90deg) scale(1.15)}100%{transform:perspective(300px) rotateY(0)}}
+.ny-conf{position:fixed;z-index:60;pointer-events:none;width:8px;height:8px;border-radius:2px;animation:nyconf 1.3s cubic-bezier(.15,.7,.3,1) forwards}
+@keyframes nyconf{0%{transform:translate(0,0) rotate(0);opacity:1}100%{transform:translate(var(--cx),var(--cy)) rotate(var(--cr));opacity:0}}
+.agift{margin:0 0 .8rem;padding:1.1rem 1rem 1rem;border-radius:18px;text-align:center;background:linear-gradient(160deg,rgba(255,217,138,.2),rgba(255,127,166,.12) 55%,rgba(183,155,255,.14));border:1px solid rgba(255,217,138,.45);animation:nypop .5s cubic-bezier(.2,.9,.3,1.2) both}
+.agift.wait{background:linear-gradient(160deg,rgba(143,219,255,.14),rgba(125,255,196,.08));border-color:rgba(143,219,255,.35)}
+@keyframes nypop{from{transform:scale(.85);opacity:0}to{transform:none;opacity:1}}
+.agift .gi{display:block;width:52px;height:52px;margin:0 auto .4rem;line-height:0;font-size:2.4rem;filter:drop-shadow(0 0 12px rgba(255,217,138,.45));animation:nygift 1.6s ease-in-out infinite}.agift.wait .gi{animation:none}
+@keyframes nygift{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-4px) rotate(-6deg)}}
+.agift b{display:block;font-size:1.1rem;color:#fff3cf}.agift em{display:block;font-style:normal;margin-top:.3rem;color:#ffd98a;font-size:.9rem}
+.agift .nx{margin-top:.7rem;color:var(--mut);font-size:.82rem}.agift .nx span{display:block;margin-top:.2rem;font-size:1.4rem;font-weight:800;color:#bff3ff;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+@media (prefers-reduced-motion:reduce){#ny-snow{display:none}#ny-garland b{animation:none}.nychip.in,.nychip.out,.agrid button.flip,.agift,.agift .gi{animation:none}.ny-conf{display:none}}
 .kbox{margin:.2rem var(--gut) .2rem;padding:.75rem .85rem;border-radius:10px;background:var(--bg);border:1px solid var(--line);font:700 1rem/1.2 ui-monospace,monospace;letter-spacing:.06em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kpad{padding:.8rem var(--gut)}.kpad .acts{display:flex;gap:.6rem;margin-top:.7rem}.kpad .acts .btn{flex:1}
 .dev{display:flex;align-items:center;gap:.75rem;padding:.75rem var(--gut);border-top:1px solid var(--line)}
@@ -491,7 +510,16 @@ function splitExplain(i){
   return DIRECT_TXT;
 }
 function subHead(title){ return '<div class="subhead"><button type="button" class="back" data-r="back" aria-label="Назад">‹</button><h1>'+esc(title)+'</h1></div>'; }
-function renderSettings(){
+/* nav_v1: «назад» возвращает на предыдущий экран настроек (Подписка → Бонусы → назад → Подписка), а не в корень */
+var NAV={stack:[],last:'',back:false};
+function navTrack(){
+  if(S.sub===NAV.last) return;
+  if(!S.sub) NAV.stack=[];
+  else if(!NAV.back&&NAV.last&&NAV.stack[NAV.stack.length-1]!==NAV.last) NAV.stack.push(NAV.last);
+  NAV.last=S.sub;
+}
+function navBack(){ NAV.back=true; S.sub=NAV.stack.pop()||''; renderSettings(); NAV.back=false; window.scrollTo(0,0); }
+function renderSettings(){ navTrack();
   var el=$('s-settings'), me=S.me||{}, i=splitInfo(), h='';
   var trf=me.traffic&&me.traffic.limited&&me.traffic.total?me.traffic:null;
   var st=trf&&(me.status==='active'||trf.exhausted)?(trf.exhausted?'Пробные '+gbf(trf.limit_gb)+' ГБ закончились':'Пробный · '+gbf(trf.used_gb)+' из '+gbf(trf.limit_gb)+' ГБ'):me.status==='active'?'Доступ до '+(me.until||'—'):me.status==='expired'?'Подписка закончилась':(S.acct==='expired'?'Подписка закончилась':(me.status?'Нет активной подписки':(nat('hasSub')?'Ключ установлен':'Ключа нет')));
@@ -508,8 +536,9 @@ function renderSettings(){
      +row('acct',me.name||'Срок и устройства',st,CH)
      +row('key','Ключ и устройства','Скопировать ключ, подключить другое устройство, отключить старое',CH)
      +row('plans','Тарифы и оплата','Продлить или сменить тариф',CH)
-     +row('redeem','Ввести ключ или код','Активация, промокод, новый ключ',CH)
-     +(S.ny&&S.ny.advent?row('advent','🎄 Адвент-календарь','Каждый день до 31 декабря — подарок',CH):'')
+     +row('redeem','Ввести ключ или код','Мастер-ключ или код активации с сайта и из бота',CH)
+     +row('promo','Ввести промокод','Скидка или дни доступа по промокоду',CH)
+     +(S.ny&&S.ny.advent&&AV.d&&AV.d.available?row('advent','🎁 Адвент-календарь','Новое окошко ждёт — открой подарок',CH):'')
      +row('bonus','Бонусы и друзья','Промокоды, приглашения, подарки',CH)
      +(S.tgLinked===true?'':row('tg','Привязать Telegram','Один аккаунт в боте и в приложении',CH))
      +row('logout','Выйти из аккаунта','Ключ и серверы будут удалены с этого телефона',CH,'danger')+'</div>';
@@ -519,6 +548,8 @@ function renderSettings(){
     h=subHead('Срок и трафик')+acctHtml();
   } else if(S.sub==='plans'){
     h=subHead('Тарифы и оплата')+plansHtml();
+  } else if(S.sub==='promo'){
+    h=subHead('Промокод')+promoHtml();
   } else if(S.sub==='bonus'){
     h=subHead('Бонусы и друзья')+bonusHtml();
   } else if(S.sub==='advent'){
@@ -606,7 +637,7 @@ function setSplit(mode){
 }
 function onRow(k){
   switch(k){
-    case 'back': S.sub=''; renderSettings(); window.scrollTo(0,0); break;
+    case 'back': navBack(); break;
     case 'smart': S.sub='smart'; renderSettings(); window.scrollTo(0,0); break;
     case 'sub': S.sub='sub'; renderSettings(); window.scrollTo(0,0); if(S.tgLinked===undefined) loadAcc(); break;
     case 'supportPage': S.sub='support'; renderSettings(); window.scrollTo(0,0); break;
@@ -625,6 +656,7 @@ function onRow(k){
     case 'refreshSub': refreshSub(); break;
     case 'key': S.sub='key'; KS.show=false; renderSettings(); window.scrollTo(0,0); loadAcc(); break;
     case 'bonus': S.sub='bonus'; renderSettings(); window.scrollTo(0,0); loadBonus(); break;
+    case 'promo': S.sub='promo'; BS.msg=''; renderSettings(); window.scrollTo(0,0); setTimeout(function(){ var i=$('promo'); if(i) i.focus(); },120); break;
     case 'advent': openAdvent(); break;
     case 'tg': nat('linkTelegram'); break;
     case 'tv': openTv(); break;
@@ -729,23 +761,72 @@ function bonusHtml(){
     +(BS.msg?'<p class="note">'+esc(BS.msg)+'</p>':'')+'</div></div>';
   return h;
 }
+/* promo_v1: отдельный экран промокода — раньше «Ввести ключ или код» вёл в окно мастер-ключа, а поле промокода пряталось в «Бонусах» */
+function promoHtml(){
+  return '<p class="note" style="margin-top:0">Промокод даёт скидку на тариф или дни доступа. Введите его как есть — регистр не важен.</p>'
+    +'<div class="card"><div class="kpad"><input class="inp" id="promo" placeholder="Например, SIBIR2026" autocomplete="off" autocapitalize="characters" enterkeyhint="done">'
+    +'<div class="acts" style="margin-top:.6rem"><button type="button" class="btn" data-a="promoGo">Активировать</button></div>'
+    +(BS.msg?'<p class="note">'+esc(BS.msg)+'</p>':'')+'</div></div>'
+    +'<p class="note">Мастер-ключ или код активации вводятся в «Подписка → Ввести ключ или код».</p>';
+}
 function promoGo(btn){
   var v=(($('promo')||{}).value||'').trim(); if(!v){ toast('Введите промокод'); return; }
   btn.disabled=true; btn.textContent='Проверяю…';
   apiX('promo',{code:v},function(r){ BS.msg=r&&r.ok?String(r.html||'Готово').replace(/<[^>]+>/g,''):((r&&r.error)||'Не получилось'); renderSettings(); if(r&&r.ok) ask(); });
 }
-var AV={d:null,busy:false,msg:''};
-function openAdvent(){ S.sub='advent'; AV.msg=''; renderSettings(); window.scrollTo(0,0); AV.busy=true; apiPost('v1/advent',{},function(r){ AV.busy=false; if(r&&r.days) AV.d=r; if(S.sub==='advent') renderSettings(); }); }
+var AV={d:null,busy:false,msg:'',gift:null,at:0,t:null,cd:null,just:false};
+var AGIFT='<svg viewBox="0 0 48 48" width="52" height="52" aria-hidden="true"><defs><linearGradient id="agg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8FDBFF"/><stop offset="1" stop-color="#b79bff"/></linearGradient></defs><rect x="8" y="20" width="32" height="22" rx="4" fill="url(#agg)"/><rect x="6" y="14" width="36" height="9" rx="3" fill="#c9e9ff"/><rect x="21.5" y="14" width="5" height="28" fill="#ffd98a"/><path d="M24 14c-4-7-12-6-10-1 1 2 6 2 10 1zm0 0c4-7 12-6 10-1-1 2-6 2-10 1z" fill="#ff9fb8" stroke="#ffd98a" stroke-width="1.4"/><path d="M12 24h24" stroke="#fff" stroke-opacity=".25" stroke-width="2"/></svg>';
+/* advent_v3: плашка «Новое окошко» и строка в «Подписке» видны, только когда окошко можно открыть; в полночь по Москве — снова */
+function advLoad(anim){ AV.at=Date.now(); apiPost('v1/advent',{},function(r){ if(r&&r.days){ AV.d=r; advSync(anim); if(S.tab==='settings'||S.sub) try{ renderSettings(); }catch(e){} } }); }
+function advSync(anim){
+  var c=$('nyChip'); if(!c||!(S.ny&&S.ny.advent)) return;
+  clearTimeout(AV.t);
+  if(AV.d&&AV.d.available){
+    $('nyChipT').textContent='Новое окошко адвент-календаря'; c.disabled=false; c.classList.add('gift'); c.classList.remove('out');
+    if(c.hidden){ c.hidden=false; if(anim){ c.classList.remove('in'); void c.offsetWidth; c.classList.add('in'); } }
+  } else if(!c.hidden){
+    if(AV.just){ AV.just=false; c.classList.remove('in'); c.classList.add('out'); setTimeout(function(){ if(c.classList.contains('out')){ c.hidden=true; c.classList.remove('out'); } },750); }
+    else c.hidden=true;
+  }
+  if(AV.d&&!AV.d.available&&AV.d.next_in>0) AV.t=setTimeout(function(){ advLoad(true); }, Math.min(AV.d.next_in*1000+2000+Math.random()*45000, 2147000000));
+}
+function advFmt(x){ x=Math.max(0,x|0); var h=(x/3600)|0,m=((x%3600)/60)|0,q=x%60; return (h<10?'0':'')+h+':'+(m<10?'0':'')+m+':'+(q<10?'0':'')+q; }
+function advTick(){
+  clearInterval(AV.cd); if(!AV.d||!AV.d.next_at) return;
+  var upd=function(){ var n=$('advCd'); if(!n){ clearInterval(AV.cd); return; } var left=AV.d.next_at-Math.floor(Date.now()/1000); n.textContent=advFmt(left); if(left<=0){ clearInterval(AV.cd); advLoad(true); } };
+  upd(); AV.cd=setInterval(upd,1000);
+}
+function advConfetti(from){
+  var r=from?from.getBoundingClientRect():{left:innerWidth/2,top:innerHeight/3,width:0,height:0}, cx=r.left+r.width/2, cy=r.top+r.height/2, cols=['#8FDBFF','#ffd98a','#7dffc4','#ff7fa6','#b79bff'];
+  for(var i=0;i<30;i++){ var c=document.createElement('i'), a=Math.random()*Math.PI*2, d=50+Math.random()*120; c.className='ny-conf';
+    c.style.cssText='left:'+cx+'px;top:'+cy+'px;background:'+cols[i%5]+';--cx:'+(Math.cos(a)*d).toFixed(0)+'px;--cy:'+(Math.sin(a)*d+40).toFixed(0)+'px;--cr:'+(Math.random()*720-360).toFixed(0)+'deg;'+(i%3?'':'border-radius:50%;');
+    document.body.appendChild(c); (function(x){ setTimeout(function(){ x.remove(); },1500); })(c); }
+}
+function openAdvent(){ S.sub='advent'; AV.msg=''; AV.gift=null; renderSettings(); window.scrollTo(0,0); AV.busy=true; apiPost('v1/advent',{},function(r){ AV.busy=false; if(r&&r.days){ AV.d=r; advSync(false); } if(S.sub==='advent') renderSettings(); }); }
 function adventHtml(){
   var a=AV.d; if(!a) return '<div class="card"><div class="kpad note">'+(AV.busy?'Загружаю…':'Календарь недоступен')+'</div></div>';
-  var opened=a.days.filter(function(x){return x.state==='opened';}).length;
-  var h='<p class="note" style="margin-top:0">'+(a.advent?'Каждый день до 31 декабря — окошко с подарком: дни доступа или скидка. Пропущенное сгорает.':'Календарь работает с 1 по 31 декабря.')+'</p>'
+  var opened=a.days.filter(function(x){return x.state==='opened';}).length, g='';
+  if(AV.gift) g='<div class="agift"><span class="gi">'+AGIFT+'</span><b>'+esc(AV.gift.reward)+'</b>'+(AV.gift.extra?'<em>'+esc(AV.gift.extra)+'</em>':'')
+    +(a.next_at?'<div class="nx">Следующее окошко откроется через<span id="advCd">'+advFmt(a.next_in)+'</span></div>':'<div class="nx">Это было последнее окошко года — с наступающим! ✨</div>')+'</div>';
+  else if(a.advent&&!a.available) g='<div class="agift wait"><span class="gi">🎄</span><b>Сегодняшний подарок уже у вас</b>'
+    +(a.next_at?'<div class="nx">Следующее окошко через<span id="advCd">'+advFmt(a.next_in)+'</span></div>':'<div class="nx">Все окошки этого года открыты ✨</div>')+'</div>';
+  var h=(g||'<p class="note" style="margin-top:0">'+(a.advent?'Каждый день до 31 декабря — окошко с подарком: дни доступа или скидка. Пропущенное сгорает.':'Календарь работает с 1 по 31 декабря.')+'</p>')
     +'<div class="card"><div class="kv"><span>Открыто</span><b>'+opened+' из '+a.days.length+'</b></div><div class="agrid">';
   a.days.forEach(function(x){ h+='<button type="button" class="'+x.state+'"'+(x.state==='today'?' data-a="advOpen"':' disabled')+' aria-label="'+x.d+' декабря'+(x.text?': '+esc(x.text):'')+'">'+(x.state==='opened'?'✓':x.d)+'</button>'; });
   h+='</div></div>'+(AV.msg?'<p class="note">'+esc(AV.msg)+'</p>':'');
+  setTimeout(advTick,0);
   return h;
 }
-function advOpen(btn){ btn.disabled=true; apiPost('v1/advent_open',{},function(r){ if(r&&r.days) AV.d=r; AV.msg=r&&r.ok?'🎁 '+r.reward+(r.extra?' · '+r.extra:''):((r&&r.error)||'Не получилось — попробуйте ещё раз'); renderSettings(); if(r&&r.ok) ask(); }); }
+function advOpen(btn){
+  btn.disabled=true; btn.classList.add('flip');
+  apiPost('v1/advent_open',{},function(r){
+    setTimeout(function(){
+      if(r&&r.days) AV.d=r;
+      if(r&&r.ok){ AV.gift=r; AV.msg=''; AV.just=true; renderSettings(); advConfetti(document.querySelector('.agift')); advSync(false); ask(); }
+      else { AV.msg=(r&&r.error)||'Не получилось — попробуйте ещё раз'; renderSettings(); }
+    },380);
+  });
+}
 var CS={d:null,busy:false,err:''};
 function loadChat(){ CS.busy=true; apiX('support',{},function(r){ CS.busy=false; CS.d=r&&r.ok?r:null; if(S.sub==='chat') renderSettings(); var c=document.querySelector('.chat'); if(c) c.scrollTop=c.scrollHeight; }); }
 function chatHtml(){
@@ -822,7 +903,7 @@ window.scNative=function(ev){
 };
 window.scBack=function(){
   if($('sheet').classList.contains('on')){ closeSheet(); return true; }
-  if(S.tab==='settings'&&S.sub){ S.sub=''; renderSettings(); return true; }
+  if(S.tab==='settings'&&S.sub){ navBack(); return true; }
   if(S.tab!=='home'){ go('home'); return true; }
   return false;
 };
@@ -882,14 +963,14 @@ function nyStart(st){
     document.body.appendChild(s);
     var g=document.createElement('div'); g.id='ny-garland'; g.setAttribute('aria-hidden','true'); for(var j=0;j<16;j++) g.appendChild(document.createElement('b')); document.body.appendChild(g);
   }
-  if(st.advent) $('nyChip').hidden=false;
+  if(st.advent) advLoad(true);
   else if(st.ny_days){ $('nyChipT').textContent='До Нового года '+st.ny_days+' '+plural(st.ny_days,'день','дня','дней'); $('nyChip').hidden=false; $('nyChip').disabled=true; }
   else { $('nyChipT').textContent='С Новым годом!'; $('nyChip').hidden=false; $('nyChip').disabled=true; }
 }
 function nyCheck(){ try{ fetch('/app/season.json',{cache:'no-store'}).then(function(r){return r.json();}).then(nyStart).catch(function(){}); }catch(e){} }
 
 /* возврат из фона: статус и таймер берутся из фактического состояния VPN-клиента */
-function resume(){ syncState(); loadServers(); renderAll(); setTimeout(syncState,800); }
+function resume(){ syncState(); loadServers(); renderAll(); setTimeout(syncState,800); if(S.ny&&S.ny.advent&&Date.now()-AV.at>60000) advLoad(true); }
 document.addEventListener('visibilitychange',function(){ if(!document.hidden) resume(); });
 window.addEventListener('focus',resume);
 window.addEventListener('pageshow',resume);
