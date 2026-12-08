@@ -100,7 +100,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, rd("channel.json", "{}").encode())
         if p.startswith("/sub/"):
             self._rec()
-            link = f"vless://{VLESS_UUID}@sibirapp.duckdns.org:{XRAY_PORT}?encryption=none&type=tcp&security=none#E2E%20Xray"
+            link = f"vless://{VLESS_UUID}@10.0.2.2:{XRAY_PORT}?encryption=none&type=tcp&security=none#E2E%20Xray"  # прямой адрес: ядро VPN может разрешать имена своим DNS мимо подмены
             import base64
             return self._send(200, base64.b64encode((link + "\n").encode()), "text/plain",
                               {"subscription-userinfo": "upload=0; download=0; total=3221225472; expire=0"})
