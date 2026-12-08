@@ -1,0 +1,126 @@
+12-08 16:02:08.794 10939 10939 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:08.830 10939 10939 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:09.855 10939 10939 D AndroidRuntime: Shutting down VM
+12-08 16:02:09.946 10954 10954 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:09.982 10954 10954 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-08 16:02:09.986 10954 10954 D AndroidRuntime: Shutting down VM
+12-08 16:02:12.057 10976 10976 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:12.095 10976 10976 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:13.118 10976 10976 D AndroidRuntime: Shutting down VM
+12-08 16:02:13.371 11016 11016 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:13.407 11016 11016 D AndroidRuntime: Calling main entry com.android.commands.monkey.Monkey
+12-08 16:02:13.418  1981  3759 I ActivityManager: START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.siberiaconnect.vpn/com.v2ray.ang.ui.sc.ScActivity} from uid 0
+12-08 16:02:13.533 11016 11016 I AndroidRuntime: VM exiting with result code 0.
+12-08 16:02:13.883 10838 11075 W VideoCapabilities: Unrecognized profile 4 for video/hevc
+12-08 16:02:14.244  1981  2005 I ActivityManager: Displayed com.siberiaconnect.vpn/com.v2ray.ang.ui.sc.ScActivity: +812ms
+12-08 16:02:14.728 10838 11077 E com.siberiaconnect.vpn: 	at libv2ray.Libv2ray.measureOutboundDelay(Native Method)
+12-08 16:02:14.728 10838 11077 E com.siberiaconnect.vpn: 	at com.v2ray.ang.core.CoreNativeManager.measureOutboundDelay(CoreNativeManager.kt:79)
+12-08 16:02:14.728 10838 11077 E com.siberiaconnect.vpn: 	at com.v2ray.ang.ui.sc.ScActivity$measureAll$jobs$1$1.invokeSuspend(ScActivity.kt:873)
+12-08 16:02:28.602 11110 11110 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:28.639 11110 11110 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:29.693 11110 11110 D AndroidRuntime: Shutting down VM
+12-08 16:02:29.838 11141 11141 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:29.873 11141 11141 D AndroidRuntime: Calling main entry com.android.commands.monkey.Monkey
+12-08 16:02:29.885  1981  1993 I ActivityManager: START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.siberiaconnect.vpn/com.v2ray.ang.ui.sc.ScActivity} from uid 0
+12-08 16:02:29.904 11141 11141 I AndroidRuntime: VM exiting with result code 0.
+12-08 16:02:35.968 11153 11153 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:36.005 11153 11153 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:37.027 11153 11153 D AndroidRuntime: Shutting down VM
+12-08 16:02:37.130 11170 11170 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:37.165 11170 11170 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-08 16:02:37.171 11170 11170 D AndroidRuntime: Shutting down VM
+12-08 16:02:37.256  1981  1999 I ActivityManager: Start proc 11182:com.siberiaconnect.vpn:daemon/u0a87 for service com.siberiaconnect.vpn/com.v2ray.ang.service.CoreVpnService
+12-08 16:02:37.492 11182 11182 E com.siberiaconnect.vpn: 	at libv2ray.CoreController.startLoop(Native Method)
+12-08 16:02:37.492 11182 11182 E com.siberiaconnect.vpn: 	at com.v2ray.ang.core.CoreServiceManager.launchCore(CoreServiceManager.kt:163)
+12-08 16:02:37.492 11182 11182 E com.siberiaconnect.vpn: 	at com.v2ray.ang.core.CoreServiceManager.launchCore$default(CoreServiceManager.kt:136)
+12-08 16:02:37.492 11182 11182 E com.siberiaconnect.vpn: 	at com.v2ray.ang.core.CoreServiceManager.doStartCoreLoop(CoreServiceManager.kt:130)
+12-08 16:02:37.492 11182 11182 E com.siberiaconnect.vpn: 	at com.v2ray.ang.core.CoreServiceManager.startCoreLoop(CoreServiceManager.kt:110)
+12-08 16:02:37.492 11182 11182 E com.siberiaconnect.vpn: 	at com.v2ray.ang.service.CoreVpnService.startService(CoreVpnService.kt:109)
+12-08 16:02:37.492 11182 11182 E com.siberiaconnect.vpn: 	at com.v2ray.ang.service.CoreVpnService.onStartCommand(CoreVpnService.kt:96)
+12-08 16:02:40.275 11243 11243 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:40.312 11243 11243 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:41.351 11243 11243 D AndroidRuntime: Shutting down VM
+12-08 16:02:44.453 11261 11261 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:44.489 11261 11261 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:45.507 11261 11261 D AndroidRuntime: Shutting down VM
+12-08 16:02:48.612 11280 11280 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:48.649 11280 11280 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:49.668 11280 11280 D AndroidRuntime: Shutting down VM
+12-08 16:02:52.780 11298 11298 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:52.816 11298 11298 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:53.835 11298 11298 D AndroidRuntime: Shutting down VM
+12-08 16:02:56.943 11316 11316 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:02:56.981 11316 11316 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:02:58.002 11316 11316 D AndroidRuntime: Shutting down VM
+12-08 16:03:01.111 11334 11334 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:01.148 11334 11334 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:02.167 11334 11334 D AndroidRuntime: Shutting down VM
+12-08 16:03:05.275 11353 11353 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:05.312 11353 11353 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:06.339 11353 11353 D AndroidRuntime: Shutting down VM
+12-08 16:03:09.452 11370 11370 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:09.489 11370 11370 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:10.506 11370 11370 D AndroidRuntime: Shutting down VM
+12-08 16:03:13.611 11389 11389 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:13.648 11389 11389 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:14.674 11389 11389 D AndroidRuntime: Shutting down VM
+12-08 16:03:17.773 11411 11411 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:17.809 11411 11411 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:18.826 11411 11411 D AndroidRuntime: Shutting down VM
+12-08 16:03:21.942 11430 11430 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:21.979 11430 11430 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:23.013 11430 11430 D AndroidRuntime: Shutting down VM
+12-08 16:03:26.111 11449 11449 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:26.148 11449 11449 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:27.175 11449 11449 D AndroidRuntime: Shutting down VM
+12-08 16:03:30.279 11467 11467 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:30.316 11467 11467 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:31.340 11467 11467 D AndroidRuntime: Shutting down VM
+12-08 16:03:34.449 11485 11485 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:34.486 11485 11485 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:35.511 11485 11485 D AndroidRuntime: Shutting down VM
+12-08 16:03:38.618 11503 11503 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:38.657 11503 11503 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:39.676 11503 11503 D AndroidRuntime: Shutting down VM
+12-08 16:03:42.796 11523 11523 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:42.832 11523 11523 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:43.851 11523 11523 D AndroidRuntime: Shutting down VM
+12-08 16:03:46.955 11540 11540 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:46.992 11540 11540 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:48.027 11540 11540 D AndroidRuntime: Shutting down VM
+12-08 16:03:51.140 11557 11557 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:51.177 11557 11557 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:52.235 11557 11557 D AndroidRuntime: Shutting down VM
+12-08 16:03:55.342 11576 11576 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:55.380 11576 11576 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:03:56.421 11576 11576 D AndroidRuntime: Shutting down VM
+12-08 16:03:59.526 11595 11595 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:03:59.563 11595 11595 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:00.600 11595 11595 D AndroidRuntime: Shutting down VM
+12-08 16:04:03.695 11613 11613 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:03.732 11613 11613 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:04.755 11613 11613 D AndroidRuntime: Shutting down VM
+12-08 16:04:07.867 11632 11632 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:07.905 11632 11632 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:08.927 11632 11632 D AndroidRuntime: Shutting down VM
+12-08 16:04:12.039 11650 11650 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:12.077 11650 11650 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:13.095 11650 11650 D AndroidRuntime: Shutting down VM
+12-08 16:04:16.205 11668 11668 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:16.242 11668 11668 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:17.261 11668 11668 D AndroidRuntime: Shutting down VM
+12-08 16:04:20.373 11686 11686 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:20.408 11686 11686 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:21.433 11686 11686 D AndroidRuntime: Shutting down VM
+12-08 16:04:24.538 11704 11704 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:24.575 11704 11704 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:25.592 11704 11704 D AndroidRuntime: Shutting down VM
+12-08 16:04:28.704 11721 11721 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:28.740 11721 11721 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:29.758 11721 11721 D AndroidRuntime: Shutting down VM
+12-08 16:04:32.873 11739 11739 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:32.909 11739 11739 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:33.930 11739 11739 D AndroidRuntime: Shutting down VM
+12-08 16:04:43.241 11763 11763 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 0 <<<<<<
+12-08 16:04:43.277 11763 11763 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-08 16:04:44.324 11763 11763 D AndroidRuntime: Shutting down VM
