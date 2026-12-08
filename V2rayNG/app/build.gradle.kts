@@ -23,6 +23,11 @@ android {
         buildConfigField("boolean", "NETRULES", ((project.findProperty("scNetRules") as String?)?.takeIf { it.isNotBlank() } ?: "true").toBoolean().toString())
         // SECURITY: тестовые крючки для автоматической проверки в эмуляторе (маркер e2e_autoconnect, подмена адресов netrules).
         // По умолчанию ВЫКЛЮЧЕНЫ и вырезаются из релизной сборки; включаются только явным -PscE2eHooks=true (сборка для эмулятора, не для публикации).
+        // Изолированный e2e (08.12.2026): -PscE2eNet=true — сборка ТОЛЬКО для эмулятора в CI: доверяет тестовому CA на наших доменах
+        // (их DNS в CI ведёт на mock-API), закрепление сертификатов снято. Боевая сборка — прежний network_security_config.
+        val scE2eNet = ((project.findProperty("scE2eNet") as String?)?.takeIf { it.isNotBlank() } ?: "false").toBoolean()
+        manifestPlaceholders["scNetConfig"] = if (scE2eNet) "@xml/network_security_config_e2e" else "@xml/network_security_config"
+        buildConfigField("boolean", "E2E_NET", scE2eNet.toString())
         buildConfigField("boolean", "E2E_HOOKS", ((project.findProperty("scE2eHooks") as String?)?.takeIf { it.isNotBlank() } ?: "false").toBoolean().toString())
         buildConfigField("boolean", "ICE_UI", "false")
         buildConfigField("boolean", "ICE_TEST", "false")

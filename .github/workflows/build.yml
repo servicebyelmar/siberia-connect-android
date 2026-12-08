@@ -197,10 +197,28 @@ jobs:
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew assemblePlaystoreMobileRelease -PscVersionCode=${{ inputs.sc_version_code }} -PscVersionName=${{ inputs.sc_version_name }} -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}
+        SIGN="-Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.APP_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.APP_KEYSTORE_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.APP_KEY_PASSWORD }}"
+        if [ "$GITHUB_REF" = "refs/heads/release/android-1.7.3-iso" ]; then
+          # ИЗОЛИРОВАННЫЙ e2e: две тестовые сборки кода 1.7.3 с -PscE2eNet (доверие тестовому CA) — только для эмулятора, не публикуются
+          mkdir -p ${{ github.workspace }}/iso
+          ./gradlew assemblePlaystoreMobileRelease -PscE2eNet=true -PscVersionCode=800 -PscVersionName=1.7.3-e2e-old $SIGN
+          cp app/build/outputs/apk/*/release/SiberiaConnect_*_universal.apk ${{ github.workspace }}/iso/iso_old.apk
+          rm -rf app/build/outputs/apk
+          ./gradlew assemblePlaystoreMobileRelease -PscE2eNet=true -PscVersionCode=808 -PscVersionName=1.7.3 $SIGN
+          cp app/build/outputs/apk/*/release/SiberiaConnect_*_universal.apk ${{ github.workspace }}/iso/iso_new.apk
+          exit 0
+        fi
+        ./gradlew assemblePlaystoreMobileRelease -PscVersionCode=${{ inputs.sc_version_code }} -PscVersionName=${{ inputs.sc_version_name }} $SIGN
+
+    - name: Upload isolated e2e builds
+      if: ${{ success() && github.ref == 'refs/heads/release/android-1.7.3-iso' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: iso-apks
+        path: ${{ github.workspace }}/iso/*.apk
     
     - name: Hand over signed APK to a branch (NOT a GitHub release)
-      if: ${{ success() }}
+      if: ${{ success() && github.ref != 'refs/heads/release/android-1.7.3-iso' }}
       run: |
         APK=$(ls ${{ github.workspace }}/V2rayNG/app/build/outputs/apk/*/release/SiberiaConnect_*_universal.apk | head -n1)
         cd ${{ github.workspace }}
@@ -493,3 +511,137 @@ jobs:
           name: netrules-e2e-flagoff
           path: e2e_out
           if-no-files-found: ignore
+
+  # ИЗОЛИРОВАННЫЙ e2e обновления (08.12.2026): mock-API + собственный Xray на раннере, наши домены → mock (dnsmasq),
+  # боевые адреса закрыты iptables ДО запуска эмулятора. Никаких регистраций и обращений к боевым API.
+  isolated-e2e:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/release/android-1.7.3-iso' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 29, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Download isolated builds
+        uses: actions/download-artifact@v8
+        with:
+          name: iso-apks
+          path: apks
+
+      - name: Public APKs (static files, SHA-256 pinned) and signatures
+        run: |
+          mkdir -p e2e_out && cd apks
+          # только статические файлы публичной раздачи, суммы зафиксированы заранее; API не используется
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect-1.6.1.apk -o old161.apk
+          curl -fsS https://sibir-cloud-api.site/dl/SiberiaConnect-1.7.2.apk -o pub172.apk
+          echo "14b5dd2752d07078c39d466a9f36b9efee843f9a672cd816efd492aac7c601f0  old161.apk" > sums; echo "218ecbef284668416d8e88f3ba340e8e629e3fb12ccd1703599e802fc6e6c7b7  pub172.apk" >> sums; sha256sum -c sums
+          AS=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          for f in old161.apk pub172.apk iso_old.apk iso_new.apk; do
+            c=$($AS verify --print-certs "$f" | grep -i "certificate SHA-256 digest" | head -1 | awk '{print $NF}')
+            echo "$f $c" | tee -a ../e2e_out/signatures.txt
+            [ "$c" = "b6299372c2264cacb565ec6a26eef04588d72ee1dc91616378da96b00c2c8836" ] || { echo "::error::$f: подпись $c"; exit 1; }
+          done
+
+      - name: Isolation — mock API, own Xray, DNS redirect, block production
+        run: |
+          set -e
+          M=$GITHUB_WORKSPACE/mock; mkdir -p $M/apk; echo 0 > $M/cut.txt; echo 0 > $M/rate.txt; echo '{}' > $M/channel.json
+          # тестовый CA и сертификат для наших доменов
+          cd $M
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=Siberia Connect E2E Test CA" 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout srv.key -out srv.csr -subj "/CN=sibirapp.duckdns.org" 2>/dev/null
+          printf 'subjectAltName=DNS:sibirapp.duckdns.org,DNS:sibir-cloud-api.site,DNS:sibir-cloud-api.ru,DNS:www.sibir-cloud-api.ru,DNS:snezhnet.duckdns.org\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext.cnf
+          openssl x509 -req -in srv.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out srv.pem -days 2 -extfile ext.cnf 2>/dev/null
+          cat srv.pem ca.pem > chain.pem
+          echo "CA_HASH=$(openssl x509 -inform PEM -subject_hash_old -in ca.pem -noout)" >> $GITHUB_ENV
+          # адрес для проверки трафика через туннель (до закрытия боевых адресов, через публичный DNS)
+          echo "PROBE_IP=$(dig +short example.com @8.8.8.8 | grep -E '^[0-9.]+$' | head -1)" >> $GITHUB_ENV
+          # боевые адреса: закрыть ВСЕ (наши домены по публичному DNS + известные адреса серверов)
+          PROD="148.135.184.165 77.105.147.106"
+          for d in sibirapp.duckdns.org sibir-cloud-api.site sibir-cloud-api.ru www.sibir-cloud-api.ru snezhnet.duckdns.org; do PROD="$PROD $(dig +short $d @8.8.8.8 | grep -E '^[0-9.]+$' | tr '\n' ' ')"; done
+          PROD=$(echo $PROD | tr ' ' '\n' | sort -u | tr '\n' ' ')
+          echo "PROD_IPS=$PROD" >> $GITHUB_ENV
+          for ip in $PROD; do sudo iptables -I OUTPUT -d $ip -j REJECT; done
+          # DNS: наши домены → 10.0.2.2 (с точки зрения эмулятора — сам раннер), остальное — публичный DNS
+          sudo apt-get install -y -qq dnsmasq-base >/dev/null
+          printf 'listen-address=127.0.0.1\nbind-interfaces\nno-resolv\nserver=8.8.8.8\nlog-queries\nlog-facility=%s/dnsmasq.log\n' $M > dns.conf
+          for d in sibirapp.duckdns.org sibir-cloud-api.site sibir-cloud-api.ru snezhnet.duckdns.org; do echo "address=/$d/10.0.2.2" >> dns.conf; done
+          sudo dnsmasq --conf-file=$M/dns.conf
+          # собственный Xray (VLESS без шифрования — только внутри раннера)
+          curl -fsSL https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip -o xray.zip && unzip -q -o xray.zip -d xray
+          cat > xray.json <<'J'
+          {"log":{"access":"XLOG","loglevel":"warning"},"inbounds":[{"port":10443,"listen":"0.0.0.0","protocol":"vless","settings":{"clients":[{"id":"6f0c1a2e-0000-4000-8000-00000000e2e0"}],"decryption":"none"},"streamSettings":{"network":"tcp"}}],"outbounds":[{"protocol":"freedom"}]}
+          J
+          sed -i "s#XLOG#$M/xray_access.log#" xray.json
+          nohup ./xray/xray run -c xray.json > xray.out 2>&1 &
+          sudo nohup python3 $GITHUB_WORKSPACE/e2e/iso/mock_backend.py $M $M/chain.pem $M/srv.key > mock.out 2>&1 &
+          sleep 4
+          dig +short sibirapp.duckdns.org @127.0.0.1 | tee -a $GITHUB_WORKSPACE/e2e_out/isolation.txt
+          curl -s --resolve sibirapp.duckdns.org:443:127.0.0.1 --cacert ca.pem https://sibirapp.duckdns.org/app/dl/version.json && echo " ← mock отвечает"
+          for ip in $PROD; do curl -s -m 5 -o /dev/null https://$ip/ && echo "::error::боевой адрес $ip доступен!" && exit 1 || echo "боевой $ip закрыт"; done | tee -a $GITHUB_WORKSPACE/e2e_out/isolation.txt
+
+      - name: Emulator API ${{ matrix.api }} (isolated)
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OLD161_APK: ${{ github.workspace }}/apks/old161.apk
+          PUB172_APK: ${{ github.workspace }}/apks/pub172.apk
+          ISO_OLD_APK: ${{ github.workspace }}/apks/iso_old.apk
+          ISO_NEW_APK: ${{ github.workspace }}/apks/iso_new.apk
+          MOCK_DIR: ${{ github.workspace }}/mock
+          XRAY_LOG: ${{ github.workspace }}/mock/xray_access.log
+          CA_PEM: ${{ github.workspace }}/mock/ca.pem
+          OUT: ${{ github.workspace }}/e2e_out
+          API: ${{ matrix.api }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          ram-size: 4096M
+          disk-size: 8G
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -dns-server 127.0.0.1
+          script: python3 e2e/iso/isolated_e2e.py
+
+      - name: Isolation proof (production untouched)
+        if: always()
+        run: |
+          M=$GITHUB_WORKSPACE/mock
+          {
+            echo "== попытки соединений с боевыми адресами (iptables REJECT, пакетов):"
+            for ip in $PROD_IPS; do sudo iptables -L OUTPUT -v -n | awk -v ip=$ip '$9==ip {print ip, $1}'; done
+            echo "== запросов к mock: $(wc -l < $M/requests.jsonl 2>/dev/null)"
+            echo "== DNS: наших доменов отдано на 10.0.2.2: $(grep -c 'is 10.0.2.2' $M/dnsmasq.log 2>/dev/null)"
+            echo "== соединений в собственном Xray: $(grep -c accepted $M/xray_access.log 2>/dev/null)"
+          } | tee -a e2e_out/isolation.txt
+          python3 - <<'PY' >> e2e_out/isolation.txt
+          import json, collections
+          c = collections.Counter()
+          for l in open("mock/requests.jsonl"):
+              r = json.loads(l); c[(r.get("host", "-").split(":")[0], r.get("path", r.get("event", "")))] += 1
+          for (h, p), n in sorted(c.items()): print(n, h, p)
+          PY
+
+      - name: E2E summary (annotations)
+        if: always()
+        env:
+          OUT: ${{ github.workspace }}/e2e_out
+        run: python3 e2e/summary.py "ISO API ${{ matrix.api }}" || true
+
+      - name: Results to branch e2e-iso-<run>-api<N>
+        if: always()
+        run: |
+          git config user.name ci-bot; git config user.email ci@example.invalid
+          B=e2e-iso-${GITHUB_RUN_NUMBER}-api${{ matrix.api }}
+          git checkout -q --orphan "$B"; git rm -rf -q --cached . >/dev/null 2>&1 || true
+          git add -f e2e_out && git commit -q -m "isolated e2e API ${{ matrix.api }}" && git push origin HEAD:refs/heads/$B

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ТОЛЬКО изолированный e2e в CI (-PscE2eNet=true). В боевой сборке не используется (manifestPlaceholders scNetConfig).
+     Наши домены в CI ведут на mock-API раннера; ему выдан сертификат тестового CA, установленного в пользовательское
+     хранилище эмулятора. Закрепления нет — иначе тестовый CA не принять. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" tools:ignore="AcceptsUserCertificates" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
