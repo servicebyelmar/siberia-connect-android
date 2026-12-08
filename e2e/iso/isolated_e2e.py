@@ -135,6 +135,9 @@ def vpn_on(timeout=120):
             tap(ok[0]); time.sleep(3); continue
         if ug.tun_up():
             break
+        allow = [n for n in find(nodes, r"^(Разрешить|Продолжить|Allow|Continue|Подключить)$") if PKG in n["pkg"]]
+        if tapped and allow:
+            tap(allow[0]); time.sleep(3); continue
         if not tapped:
             b = find(nodes, r"^(Подключиться|Connect)$")
             if b:
@@ -142,6 +145,8 @@ def vpn_on(timeout=120):
         time.sleep(3)
     time.sleep(6)
     up = ug.tun_up()
+    if not up:
+        vpn_diag("vpn_%d" % int(time.time()))
     ip = E.get("PROBE_IP", "93.184.215.14")
     for _ in range(3):
         sh("printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n' | toybox nc -w 8 %s 80 >/dev/null 2>&1" % ip, timeout=30)
@@ -149,6 +154,23 @@ def vpn_on(timeout=120):
         if xray_lines() > n0:
             break
     return up, xray_lines() - n0
+
+
+def vpn_diag(tag):
+    """Почему не поднялся туннель: экран, дерево интерфейса, журнал приложения и ядра, состояние сети."""
+    try:
+        shot(tag)
+        sh("uiautomator dump /sdcard/%s.xml" % tag)
+        raw = subprocess.run(["adb", "exec-out", "cat", "/sdcard/%s.xml" % tag], capture_output=True, timeout=60).stdout
+        open(os.path.join(OUT, tag + ".xml"), "wb").write(raw)
+        lg = adb("logcat", "-d", "-t", "1500")
+        keep = [l for l in lg.splitlines() if re.search(r"ScVpn|ScActivity|ScAccount|V2ray|v2ray|Xray|xray|libv2ray|VpnService|tun2|hev|FATAL|AndroidRuntime|ScWatchdog|SubscriptionUpdater|AngConfig", l)]
+        open(os.path.join(OUT, tag + "_logcat.txt"), "w", encoding="utf-8").write("\n".join(keep[-400:]))
+        net = sh("ip -o link show; ip -o addr show; dumpsys connectivity | grep -iE 'VPN|tun' | head -20", timeout=60)
+        open(os.path.join(OUT, tag + "_net.txt"), "w", encoding="utf-8").write(net)
+        log("[vpn diag %s] строк журнала %d; фокус %s" % (tag, len(keep), ug.focus()[:60]))
+    except Exception as e:  # noqa: BLE001
+        log("[vpn diag] %r" % e)
 
 
 def vpn_off():

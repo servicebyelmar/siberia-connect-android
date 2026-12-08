@@ -623,6 +623,7 @@ jobs:
             echo "== запросов к mock: $(wc -l < $M/requests.jsonl 2>/dev/null)"
             echo "== DNS: наших доменов отдано на 10.0.2.2: $(sudo grep -c 'is 10.0.2.2' $M/dnsmasq.log 2>/dev/null)"
             echo "== соединений в собственном Xray: $(grep -c accepted $M/xray_access.log 2>/dev/null)"
+            echo "== журнал Xray (ошибки):"; tail -20 $M/xray/../xray.out 2>/dev/null; tail -20 $M/xray.out 2>/dev/null
           } | tee -a e2e_out/isolation.txt
           python3 - <<'PY' >> e2e_out/isolation.txt
           import json, collections
