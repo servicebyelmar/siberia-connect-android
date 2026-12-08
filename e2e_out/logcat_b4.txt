@@ -1,0 +1,1 @@
+12-08 17:09:57.242   907   915 W ndroid.systemui: ApkAssets: Deleting an ApkAssets object '<empty> and /data/app/~~mQj3N3327a-6xCfgiDapdw==/com.siberiaconnect.vpn-YdVtrZP6bCTSgazIjlq4Mw==/base.apk' with 2 weak references
