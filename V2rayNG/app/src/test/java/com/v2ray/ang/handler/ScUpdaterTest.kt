@@ -289,4 +289,36 @@ class ScUpdaterTest {
         val bad = ScUpdater.parseMeta(j.replace("SiberiaConnect-1.7.2-arm64.apk", "../x.apk"))!!
         assertNull(bad.arm64)
     }
+
+    // ── 1.7.3: сертификат из блока подписи APK (Android 9–10 не отдают его через getPackageArchiveInfo) ──
+    private fun le32(v: Long) = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(v.toInt()).array()
+    private fun le64(v: Long) = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(v).array()
+    private fun lp(b: ByteArray) = le32(b.size.toLong()) + b
+
+    private fun fakeApk(cert: ByteArray, id: Long = 0x7109871a): File {
+        val signedData = lp(lp(ByteArray(40) { 1 })) + lp(lp(cert)) + lp(ByteArray(0))
+        val signer = lp(signedData) + lp(ByteArray(8)) + lp(ByteArray(16))
+        val value = lp(lp(signer))
+        val pair = le64(value.size + 4L) + le32(id) + value
+        val size = pair.size + 24L
+        val block = le64(size) + pair + le64(size) + "APK Sig Block 42".toByteArray(Charsets.US_ASCII)
+        val head = ByteArray(100) { 7 }                       // «локальные записи zip»
+        val cdOffset = head.size + block.size
+        val eocd = byteArrayOf(0x50, 0x4b, 0x05, 0x06) + ByteArray(12) + le32(cdOffset.toLong()) + ByteArray(2)
+        return File(dir, "fake.apk").apply { writeBytes(head + block + eocd) }
+    }
+
+    @Test
+    fun signingBlock_v2_certificateHash() {
+        val cert = ByteArray(321) { (it * 7).toByte() }
+        val want = MessageDigest.getInstance("SHA-256").digest(cert).joinToString("") { "%02x".format(it) }
+        assertEquals(setOf(want), ScUpdater.signingBlockCerts(fakeApk(cert)))
+        assertEquals(setOf(want), ScUpdater.signingBlockCerts(fakeApk(cert, 0xf05368c0L)))      // схема v3
+    }
+
+    @Test
+    fun signingBlock_absentOrGarbage_isEmpty() {
+        assertTrue(ScUpdater.signingBlockCerts(File(dir, "x.apk").apply { writeBytes(body) }).isEmpty())
+        assertTrue(ScUpdater.signingBlockCerts(fakeApk(ByteArray(10), id = 0x12345678)).isEmpty())
+    }
 }

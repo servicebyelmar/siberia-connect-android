@@ -300,4 +300,17 @@ class ScUpdateViewModelTest {
         v.gate(); idle()
         assertEquals(UpdatePhase.Hidden, v.state.value.phase)
     }
+
+    @Test
+    fun forced_rejectedPackage_letsUserContinue() {
+        fake.meta = meta(code = 807, min = 807)
+        fake.installedCode = 806
+        fake.verifyResult = "подпись не совпала"
+        val v = vm()
+        v.gate(); idle()
+        assertEquals(UpdatePhase.Failed, v.state.value.phase)
+        assertEquals(false, v.state.value.forced)
+        v.dismissError()
+        assertEquals(UpdatePhase.Hidden, v.state.value.phase)
+    }
 }

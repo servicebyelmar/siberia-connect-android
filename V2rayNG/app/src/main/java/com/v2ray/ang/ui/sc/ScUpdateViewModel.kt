@@ -210,8 +210,11 @@ class ScUpdateViewModel internal constructor(
     }
 
     private fun fail(code: Int, e: UpdateError) {
-        if (!currentForced) declinedCode = code
-        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = e, forced = currentForced)
+        // 1.7.3: пакет отвергнут проверкой — это ошибка нашей стороны (битый релиз, особенность Android), а не пользователя:
+        // даже при обязательном обновлении не запираем его на экране «Повторить», а даём «Продолжить» в текущую версию.
+        val forced = currentForced && e != UpdateError.Rejected
+        if (!forced) declinedCode = code
+        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = e, forced = forced)
     }
 
     private fun hide() {

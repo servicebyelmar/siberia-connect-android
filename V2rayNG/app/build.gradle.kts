@@ -15,8 +15,8 @@ android {
         minSdk = 24
         targetSdk = 37
         // E2E: сборка «прежней» версии для проверки обновления — -PscVersionCode=… -PscVersionName=… (по умолчанию — релизные значения)
-        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 807
-        versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.2"
+        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 808
+        versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.3"
         // netrules_v1: «живые» правила обхода, замеры и советы по операторам. ТЕСТОВАЯ ветка: по умолчанию включено.
         // Перед общим релизом значение по умолчанию меняется только по решению владельца. Сборка с -PscNetRules=false
         // выключает всё: приложение ведёт себя как 1.5.2 (ни одного нового запроса).
