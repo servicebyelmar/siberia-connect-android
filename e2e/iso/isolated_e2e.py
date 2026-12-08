@@ -286,9 +286,10 @@ def group_b():
     ch = set_channel(ISO_NEW, cut=15 * 1048576, rate=2 * 1048576, min_code=new_code)
     t1 = time.time()
     ug.start()
-    hit, nodes = ug.wait_ui(r"Downloading update|Скачиваю обновление", 90)
+    hit, nodes = ug.wait_ui(r"Downloading update|Скачиваю обновление|install an update|установить обновление|^(Update|Install|UPDATE|INSTALL)$", 90)
     shot("b3_api%s" % API)
-    rec("B3", "обязательный режим (min в канале): идёт загрузка, кнопки «Позже» нет", bool(hit) and not find(nodes, r"^(Later|Позже)$"),
+    # на быстром эмуляторе загрузка может закончиться раньше первой проверки — тогда уже открыт установщик (тоже без «Позже»)
+    rec("B3", "обязательный режим (min в канале): загрузка/установщик без кнопки «Позже»", bool(hit) and not find(nodes, r"^(Later|Позже)$"),
         " ".join(ug.labels(nodes))[:120])
     # обрыв сети посреди докачки
     t = time.time()
