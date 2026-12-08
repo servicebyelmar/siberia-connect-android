@@ -103,6 +103,20 @@ def mmkv():
     return sorted(x for x in sh("ls %s/files/mmkv 2>/dev/null" % DATA).split() if x)
 
 
+def crash_check(tag):
+    """Падения с момента последней очистки буфера: какой процесс/пакет и что именно (сохраняется в файл). Возвращает (были_наши, кратко)."""
+    raw = adb("logcat", "-d", "-b", "crash")
+    open(os.path.join(OUT, "crash_%s.txt" % tag), "w", encoding="utf-8").write(raw)
+    procs = re.findall(r"Process: ([\w.:]+), PID", raw)
+    ours = [p for p in procs if p.startswith(PKG)]
+    first = next((l.strip() for l in raw.splitlines() if re.search(r"Exception|Error:", l)), "")
+    return bool(ours), "падений: %d (наших %d) %s %s" % (len(procs), len(ours), ",".join(sorted(set(procs)))[:80], first[:160])
+
+
+def crash_reset():
+    adb("logcat", "-b", "crash", "-c")
+
+
 def leave_installer():
     """Закрыть оставшиеся экраны установщика («Приложение установлено — Готово/Открыть») — дефект прогона 115 (B1b)."""
     for _ in range(3):
@@ -209,6 +223,7 @@ def setup():
 
 
 def group_a():
+    crash_reset()
     set_channel(PUB172)
     out = ug.fresh(OLD161, allow_install=True)
     rec("A1", "Android %s: официальный 1.6.1 установлен" % API, "Success" in out and ug.version() == "1.6.1", out.strip()[-40:])
@@ -246,6 +261,9 @@ def group_a():
         how = "вручную (как «Скачать в браузере»)"
     ok = ug.wait_version("1.7.2", 240)
     leave_installer()
+    ours_pre, cdet_pre = crash_check("a_before_update")
+    rec("A3b", "до обновления (1.6.1) падений приложения не было", not ours_pre, cdet_pre)
+    crash_reset()
     rec("A4", "опубликованный 1.7.2 установлен поверх %s, время первой установки прежнее" % how, ok and ug.first_install() == t_first,
         "версия %s" % ug.version())
     after = prefs_entries()
@@ -256,10 +274,10 @@ def group_a():
         "пропало %d; mmkv %d → %d" % (len(lost), len(mm0), len(mmkv())))
     ug.start(); time.sleep(15)
     nodes = dump(); ug.dismiss(nodes)
-    crash = "FATAL EXCEPTION" in adb("logcat", "-d", "-b", "crash")
+    ours, cdet = crash_check("a7")
     shot("a_after_api%s" % API)
-    rec("A7", "опубликованный 1.7.2 запускается без падений (вход в изоляции недоступен — API закреплён)", PKG in ug.focus() and not crash,
-        ug.focus()[:60])
+    rec("A7", "опубликованный 1.7.2 запускается без падений приложения (вход в изоляции недоступен — API закреплён)", PKG in ug.focus() and not ours,
+        ug.focus()[:50] + "; " + cdet)
     ug.stop()
 
 
@@ -369,11 +387,14 @@ def group_b():
     after = prefs_entries()
     s_ok, det = secure_cmp(before, after)
     rec("B10", "секреты установки и настройки на телефоне сохранились", s_ok and set(mm0) <= set(mmkv()), det)
+    ours_pre, cdet_pre = crash_check("b_before_update")
+    rec("B9b", "до обновления (сборка прежней версии) падений приложения не было", not ours_pre, cdet_pre)
+    crash_reset()
     t4 = time.time()
     ug.start(); time.sleep(15)
     nodes = dump(); ug.dismiss(nodes)
-    crash = "FATAL EXCEPTION" in adb("logcat", "-d", "-b", "crash")
-    rec("B12", "после обновления приложение запускается без падений", PKG in ug.focus() and not crash, ug.focus()[:60])
+    ours, cdet = crash_check("b12")
+    rec("B12", "после обновления приложение запускается без падений приложения", PKG in ug.focus() and not ours, ug.focus()[:50] + "; " + cdet)
     up, n = vpn_on()
     rec("B13", "VPN после обновления: туннель поднят, трафик прошёл через Xray", up and n > 0, "tun=%s, соединений +%d" % (up, n))
     st = [r for r in mock_log(t4) if r["path"].endswith("/v1/status")]
