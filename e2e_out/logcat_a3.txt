@@ -1,0 +1,6 @@
+12-08 18:16:05.256   519   599 I ImeTracker: com.siberiaconnect.vpn:84713dee: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR
+12-08 18:16:05.256   519   599 I ImeTracker: com.siberiaconnect.vpn:84713dee: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-08 18:16:05.259  1559  1559 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.siberiaconnect.vpn fieldId=0 fieldName=null extras=null}, false)
+12-08 18:16:13.409   519   916 I ImeTracker: com.siberiaconnect.vpn:346d2935: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_SAME_WINDOW_FOCUSED_WITHOUT_EDITOR
+12-08 18:16:13.409   519   916 I ImeTracker: com.siberiaconnect.vpn:346d2935: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-08 18:16:13.426  1559  1559 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.siberiaconnect.vpn fieldId=0 fieldName=null extras=null}, false)
