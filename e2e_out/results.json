@@ -1,0 +1,101 @@
+{
+ "api": "36",
+ "results": [
+  {
+   "id": "E0",
+   "title": "эмулятор Android API 36: интернет есть",
+   "ok": false,
+   "detail": "адрес без VPN None"
+  },
+  {
+   "id": "A1",
+   "title": "Android 36: официальный 1.6.1 установлен из публичной раздачи",
+   "ok": true,
+   "detail": "Performing Streamed Install\nSuccess"
+  },
+  {
+   "id": "A2",
+   "title": "вход выполнен, Device ID и ключ сохранены приложением (sc_secure)",
+   "ok": true,
+   "detail": "файлы: AwOriginVisitLoggerPrefs.xml, WebViewChromiumPrefs.xml, sc_app.xml, sc_netrules.xml, sc_secure.xml; mmkv: 14"
+  },
+  {
+   "id": "A3",
+   "title": "старая 1.6.1: VPN либо работает, либо сервер просит обновиться (вход при этом НЕ сбрасывается)",
+   "ok": false,
+   "detail": "tun=False, просьба обновиться=False"
+  },
+  {
+   "id": "A4",
+   "title": "1.6.1 сам скачал 1.7.2 из боевого канала и открыл установщик Android",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "A5",
+   "title": "установлено поверх: версия 1.7.2, время первой установки прежнее",
+   "ok": true,
+   "detail": "версия 1.7.2; 2026-12-08 13:09:17 → 2026-12-08 13:09:17"
+  },
+  {
+   "id": "A6",
+   "title": "Device ID, секрет установки и вход сохранились (зашифрованные записи не пропали и не перезаписаны)",
+   "ok": true,
+   "detail": "ключей до 12, после 12, без изменений 9, пропало 0"
+  },
+  {
+   "id": "A7",
+   "title": "настройки и данные (все shared_prefs, MMKV) на месте",
+   "ok": true,
+   "detail": "пропало 0, без изменений 22, изменено 3; mmkv 14 → 14"
+  },
+  {
+   "id": "A8",
+   "title": "1.7.2 запускается: без заставки обновления, без просьбы войти",
+   "ok": true,
+   "detail": "фокус mCurrentFocus=Window{6d20f4d u0 com.siberiaconnect.vpn/com.v"
+  },
+  {
+   "id": "A9",
+   "title": "VPN после обновления: туннель поднят, трафик идёт через сервер",
+   "ok": false,
+   "detail": "выход None (без VPN None)"
+  },
+  {
+   "id": "A10",
+   "title": "через VPN открывается сайт",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "id": "A11",
+   "title": "повторное подключение к серверу после отключения",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "id": "B0",
+   "title": "канал требует минимум (min=4000807), есть arm64-вариант",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "B1a",
+   "title": "сборка обновлятора 1.7.2 (versionCode 800) установлена",
+   "ok": true,
+   "detail": "версия 1.7.2-e2e"
+  },
+  {
+   "id": "B1b",
+   "title": "обязательный режим: идёт загрузка, кнопки «Позже» нет",
+   "ok": false,
+   "detail": "Siberia Connect App installed. Done Open"
+  },
+  {
+   "id": "B2",
+   "title": "обрыв сети на 0.0 МБ: загрузка продолжилась с места обрыва (HTTP 206), а не с нуля",
+   "ok": false,
+   "detail": "до обрыва 0, в обрыве 0, докачка с —"
+  }
+ ]
+}
