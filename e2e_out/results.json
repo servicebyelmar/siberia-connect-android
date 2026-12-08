@@ -1,0 +1,19 @@
+{
+ "api": "34",
+ "results": [
+  {
+   "id": "I0",
+   "title": "изоляция: тестовый CA установлен, наши домены в эмуляторе ведут на mock (10.0.2.2)",
+   "ok": false,
+   "detail": "CA True; ",
+   "status": "FAIL"
+  },
+  {
+   "id": "I1",
+   "title": "все обращения приложения пришли на mock (хосты)",
+   "ok": true,
+   "detail": "sibirapp.duckdns.org",
+   "status": "OK"
+  }
+ ]
+}
