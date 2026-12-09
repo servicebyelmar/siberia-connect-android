@@ -49,6 +49,8 @@ import com.v2ray.ang.dto.entities.SubscriptionCache
 import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.AngConfigManager
+import com.v2ray.ang.handler.CamoManager
+import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.ScCommandAuth
 import com.v2ray.ang.handler.ScLock
@@ -660,7 +662,8 @@ class ScActivity : ComponentActivity() {
         runCatching { SubscriptionUpdater.syncOne(applicationContext, sub.guid) }
         val list = MmkvManager.decodeServerList(sub.guid)
         val sel = MmkvManager.getSelectServer()
-        if (list.isNotEmpty() && (sel == null || !list.contains(sel))) MmkvManager.setSelectServer(list.first())
+        // Siberia Connect CAMO: a selected CAMO server is a valid choice outside the subscription list
+        if (list.isNotEmpty() && (sel == null || (!list.contains(sel) && !CamoManager.isCamo(sel)))) MmkvManager.setSelectServer(list.first())
         return out.put("ok", list.isNotEmpty()).put("count", list.size).put("updated", res.successCount)
             .put("error", if (list.isEmpty()) "Сервер не выдал список. Проверь интернет или лимит устройств" else "")
     }
@@ -907,7 +910,8 @@ class ScActivity : ComponentActivity() {
         }
         val list = ourSub()?.let { MmkvManager.decodeServerList(it.guid) }.orEmpty()
         val sel = MmkvManager.getSelectServer()
-        if (list.isNotEmpty() && (sel == null || !list.contains(sel))) MmkvManager.setSelectServer(list.first())
+        // Siberia Connect CAMO: a selected CAMO server is a valid choice outside the subscription list
+        if (list.isNotEmpty() && (sel == null || (!list.contains(sel) && !CamoManager.isCamo(sel)))) MmkvManager.setSelectServer(list.first())
     }
 
     private suspend fun pickAuto() {
@@ -1456,8 +1460,43 @@ class ScActivity : ComponentActivity() {
                     .put("active", running && g == sel).put("ping", pings[g] ?: 0L)
                     .put("available", node?.available ?: true).put("load", node?.load ?: -1.0))
             }
+            // Siberia Connect CAMO: CAMO servers after the subscription list; never part of auto-selection
+            CamoManager.servers().forEach { g ->
+                val p = MmkvManager.decodeServerConfig(g) ?: return@forEach
+                arr.put(JSONObject().put("guid", g).put("name", p.remarks).put("camo", true)
+                    .put("selected", !auto && g == sel).put("active", running && g == sel).put("ping", pings[g] ?: 0L)
+                    .put("available", true).put("load", -1.0))
+            }
             return arr.toString()
         }
+
+        /**
+         * Siberia Connect CAMO: «Включить CAMO». Backend issues the key only on this request and only with an active
+         * subscription; result arrives in JS as {type:"camo", ok, count | error, need_sub}.
+         */
+        @JavascriptInterface
+        fun camoEnable() {
+            if (!bridgeOk()) return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val out = JSONObject().put("type", "camo")
+                val (code, r) = account.camo()
+                val configs = r?.optJSONArray("configs")
+                if (code in 200..299 && r?.optBoolean("ok") == true && configs != null) {
+                    val n = runCatching { CamoManager.import(this@ScActivity, configs) }.getOrElse { e ->
+                        LogUtil.e(AppConfig.TAG, "CAMO: import failed", e); -1
+                    }
+                    if (n > 0) out.put("ok", true).put("count", n) else out.put("ok", false).put("error", "import")
+                } else {
+                    out.put("ok", false).put("need_sub", r?.optBoolean("need_sub") == true)
+                        .put("error", r?.optString("error").orEmpty().ifEmpty { if (code == 0) "network" else "HTTP $code" })
+                }
+                emit(out)
+            }
+        }
+
+        /** Siberia Connect CAMO: are CAMO servers already in the app (button text in JS). */
+        @JavascriptInterface
+        fun camoReady(): Boolean { if (!bridgeOk()) return false; return CamoManager.servers().isNotEmpty() }
 
         @JavascriptInterface
         fun select(guid: String) {

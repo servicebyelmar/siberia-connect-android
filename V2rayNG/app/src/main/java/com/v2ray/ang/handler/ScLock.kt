@@ -64,6 +64,8 @@ object ScLock {
         if (guid.isNullOrEmpty()) return false
         val p = MmkvManager.decodeServerConfig(guid) ?: return false
         val subId: String = p.subscriptionId ?: return false
+        // Siberia Connect CAMO: profiles created by CamoManager from our backend's answer (POST /app/api/v1/camo)
+        if (subId == CamoManager.groupId() && CamoManager.isCamo(guid)) return true
         return subId in ourSubIds()
     }
 }

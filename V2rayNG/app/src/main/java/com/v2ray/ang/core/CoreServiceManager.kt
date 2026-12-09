@@ -20,6 +20,7 @@ import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.enums.BrowserDialerMode
 import com.v2ray.ang.extension.delay
 import com.v2ray.ang.extension.isNotNullEmpty
+import com.v2ray.ang.handler.CamoManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
 import com.v2ray.ang.handler.CommandAuth
@@ -56,6 +57,7 @@ object CoreServiceManager {
     private var currentConfig: ProfileItem? = null
     private var processFinder: XrayProcessFinder? = null
     private var browserDialer: IDialerService? = null
+    private val camoSidecar = CamoSidecar()     // Siberia Connect CAMO: client process for CAMO profiles
     private var networkMonitor: NetworkMonitor? = null
     private val scWatchdog = ScWatchdog { reloadCore() }     // Siberia Connect 1.2.3
     private val connectionTestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -157,13 +159,24 @@ object CoreServiceManager {
         }
 
         NotificationManager.showNotification(currentConfig)
-        if (dialerAddr.isNotNullEmpty()) {
-            CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+        // Siberia Connect CAMO: the profile is SOCKS 127.0.0.1:<port>; its client must run before Xray dials it.
+        camoSidecar.stop()
+        if (CamoManager.isCamo(guid) && !camoSidecar.start(service, guid)) {
+            error("CAMO client failed to start")
         }
-        coreController.startLoop(result.content, tunFd)
+        try {
+            if (dialerAddr.isNotNullEmpty()) {
+                CoreNativeManager.reconcileBrowserDialer(dialerAddr)
+            }
+            coreController.startLoop(result.content, tunFd)
 
-        if (!isRunning()) {
-            error("Core failed to start")
+            if (!isRunning()) {
+                error("Core failed to start")
+            }
+        } catch (e: Exception) {
+            // Siberia Connect CAMO: a failed start must not leave the CAMO client running
+            camoSidecar.stop()
+            throw e
         }
 
         if (browserDialer != null) {
@@ -214,6 +227,8 @@ object CoreServiceManager {
                 }
             }
         }
+
+        camoSidecar.stop()
 
         // Close existing browser dialer
         CoreNativeManager.reconcileBrowserDialer("")

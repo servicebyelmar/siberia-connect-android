@@ -89,6 +89,12 @@ class ScAccount(private val prefs: SharedPreferences, private val did: () -> Str
         }
     }
 
+    /**
+     * Siberia Connect CAMO: ключ CAMO по нажатию «Включить CAMO» (только при активной подписке — решает сервер).
+     * Ответ: {ok, configs:[…]} или {ok:false, need_sub, error}. Ключ в журнал не пишется.
+     */
+    fun camo(): Pair<Int, JSONObject?> = post("camo", JSONObject(), token)
+
     /** Итог последнего запроса: сеть/5xx/таймаут (NETWORK) никогда не ведут к удалению ключа. */
     enum class Outcome { OK, NETWORK, REVOKED, LOCKED, REBIND }
 

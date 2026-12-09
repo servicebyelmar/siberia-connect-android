@@ -295,6 +295,11 @@ function flagCC(str){
 function cleanPart(s){ return s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\).]+$/gu,'').trim(); }
 function parseNode(x){
   var name=String(x.name||'').trim(), cc=flagCC(name);
+  if(x.camo){ /* Siberia Connect CAMO: свой блок в «Серверах», не смешиваем со странами */
+    var nm=name.replace(/^\S*\s*CAMO\s*·\s*/,''), c2=flagCC(nm);
+    return { guid:x.guid, camo:true, cc:CC[c2]?c2:'', country:'CAMO', title:nm.replace(/^\s*[\u{1F1E6}-\u{1F1FF}]{2}\s*/u,''),
+             note:'маскировка под сайт', ping:x.ping||0, selected:!!x.selected, active:!!x.active, available:true };
+  }
   var rest=name.replace(/^\s*[\u{1F1E6}-\u{1F1FF}]{2}/u,'');
   var parts=rest.split(/\s*[·•|]\s*/).map(cleanPart).filter(Boolean);
   var country=CC[cc]||'';
@@ -423,7 +428,7 @@ function startConnect(){ if(S.subLoad==='loading' && !S.nodes.length){ toast('З
 /* ───────── серверы ───────── */
 function groupNodes(){
   var order=[], map={};
-  S.nodes.forEach(function(n){ var k=n.cc||'other'; if(!map[k]){ map[k]={key:k,cc:n.cc,country:n.country,nodes:[]}; order.push(k);} map[k].nodes.push(n); });
+  S.nodes.forEach(function(n){ if(n.camo) return; var k=n.cc||'other'; if(!map[k]){ map[k]={key:k,cc:n.cc,country:n.country,nodes:[]}; order.push(k);} map[k].nodes.push(n); });
   return order.map(function(k){return map[k];});
 }
 function detail(n){ var p=[]; if(n.note) p.push(n.note); var t=msText(n.ping); if(t) p.push(t); return p.join(' · '); }
@@ -470,15 +475,29 @@ function renderServers(){
   h+='<div class="card" role="radiogroup" aria-label="Выбор сервера">';
   groupNodes().forEach(function(g){ h+=countryRow(g); });
   h+='</div>';
+  h+=camoCard();
   if(S.nodes.length===1) h+='<p class="note">В вашей подписке один сервер — он выбран и используется для всех подключений. Автовыбор включится, когда появятся другие серверы.</p><div class="acts" style="margin-top:.75rem"><button class="btn small ghost" type="button" data-a="cab-plans">Тарифы и серверы</button></div>';
   el.innerHTML=h;
+}
+/* Siberia Connect CAMO: отдельная карточка — серверы CAMO или кнопка «Включить CAMO» (ключ выдаётся только по нажатию) */
+function camoCard(){
+  var cn=S.nodes.filter(function(n){return n.camo;});
+  var h='<div class="card" role="radiogroup" aria-label="Серверы CAMO"><div style="padding:.9rem var(--gut) .2rem"><b>🛡 CAMO — маскировка под сайт</b>'+
+        '<p class="sub" style="margin:.35rem 0 .6rem">Трафик выглядит как обычный сайт (HTTP/2, WebSocket, HTTP/3). Помогает, когда обычные серверы режут.</p></div>';
+  if(cn.length){ cn.forEach(function(n){ h+=nodeRow(n,false); }); }
+  else h+='<div class="acts" style="padding:0 var(--gut) .9rem"><button class="btn small" type="button" data-a="camoOn"'+(S.camoBusy?' disabled':'')+'>'+(S.camoBusy?'Включаю…':'Включить CAMO')+'</button></div>';
+  return h+'</div>';
+}
+function camoOn(){
+  if(S.camoBusy) return; S.camoBusy=true; renderServers(); nat('camoEnable');
+  setTimeout(function(){ if(S.camoBusy){ S.camoBusy=false; renderServers(); toast('Нет ответа сервера — попробуйте ещё раз'); } },20000);
 }
 function pick(guid){
   var n=Date.now(); if(n<S.lockUntil) return; S.lockUntil=n+500;
   if(guid==='auto'){ if(S.autoOn){ go('home'); return; } }
   else { var nd=byGuid(guid);
     if(nd&&!S.autoOn&&nd.selected){ go('home'); return; }
-    if(nd&&!S.autoOn&&S.sel&&S.sel.cc&&S.sel.cc===nd.cc&&S.sel.available){ go('home'); return; }
+    if(nd&&!S.autoOn&&S.sel&&S.sel.cc&&S.sel.cc===nd.cc&&S.sel.available&&!nd.camo&&!S.sel.camo){ go('home'); return; }
     if(nd&&!nd.available){ toast('Этот сервер сейчас перегружен — выберите другой или Автовыбор'); return; } }
   nat('select',guid);
   var was=S.state; loadServers();
@@ -898,6 +917,8 @@ window.scNative=function(ev){
     case 'account': S.acct=ev.state||''; renderAll(); break;
     case 'subLoad': S.subLoad=ev.state||'idle'; S.subErr=ev.error||''; loadServers(); renderAll(); break;
     case 'sub': S.acct=''; loadServers(); renderAll(); if(S.silentSub){ S.silentSub=false; break; } toast(ev.ok?'Подписка обновлена: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов'):(ev.error||'Не удалось обновить подписку')); break;
+    case 'camo': S.camoBusy=false; loadServers(); renderAll();
+      toast(ev.ok?'CAMO включён: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов')+' — выберите его в списке':(ev.need_sub?(ev.error||'CAMO доступен при активной подписке'):'Не удалось включить CAMO — попробуйте ещё раз')); break;
     case 'apps': if(appsState){ appsState.loading=false; if(ev.error) appsState.error=ev.error; else { appsState.on=!!ev.on; appsState.list=ev.list||[]; } renderApps(); } break;
   }
 };
@@ -942,6 +963,7 @@ document.addEventListener('click',function(e){
     case 'advOpen': advOpen(t); break;
     case 'chatSend': chatSend(t); break;
     case 'goTg': nat('openExternal','https://t.me/SibirHelpBot'); break;
+    case 'camoOn': camoOn(); break;
     case 'goKey': S.sub='key'; KS.show=false; renderSettings(); window.scrollTo(0,0); loadAcc(); break;
     default: break;
   }

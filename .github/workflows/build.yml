@@ -85,6 +85,16 @@ jobs:
       run: |
         cp -r ${{ github.workspace }}/libs ${{ github.workspace }}/V2rayNG/app
 
+    - name: Setup Go (CAMO client)
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: camo/go.mod
+        cache-dependency-path: camo/go.sum
+
+    - name: Build libcamo
+      run: |
+        bash compile-camo.sh
+
     - name: Fetch AndroidLibXrayLite tag
       run: |
         pushd AndroidLibXrayLite
@@ -126,7 +136,7 @@ jobs:
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
         run_tests() {
-          ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --tests "com.v2ray.ang.handler.ScNetRulesTest" --no-daemon 2>&1 | tee "$1"
+          ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --tests "com.v2ray.ang.handler.ScNetRulesTest" --tests "com.v2ray.ang.handler.CamoManagerTest" --no-daemon 2>&1 | tee "$1"
           return ${PIPESTATUS[0]}
         }
         if ! run_tests /tmp/unit.log; then

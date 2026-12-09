@@ -15,8 +15,8 @@ android {
         minSdk = 24
         targetSdk = 37
         // E2E: сборка «прежней» версии для проверки обновления — -PscVersionCode=… -PscVersionName=… (по умолчанию — релизные значения)
-        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 808
-        versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.3"
+        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 809
+        versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.8.0"
         // netrules_v1: «живые» правила обхода, замеры и советы по операторам. ТЕСТОВАЯ ветка: по умолчанию включено.
         // Перед общим релизом значение по умолчанию меняется только по решению владельца. Сборка с -PscNetRules=false
         // выключает всё: приложение ведёт себя как 1.5.2 (ни одного нового запроса).
@@ -220,7 +220,8 @@ android {
 }
 
 // SECURITY/BUILD: без нативных библиотек hev-socks5-tunnel VPN-служба падает при подключении (UnsatisfiedLinkError, RC1).
-// Сборка останавливается, если для любой из 4 архитектур нет libhev-socks5-tunnel.so или libhevsockstun.so (их кладёт compile-hevtun.sh в app/libs).
+// Сборка останавливается, если для любой из 4 архитектур нет libhev-socks5-tunnel.so или libhevsockstun.so (их кладёт compile-hevtun.sh в app/libs)
+// или libcamo.so (клиент Siberia Connect CAMO, кладёт compile-camo.sh): без него CAMO-серверы не запускаются.
 // Отключить можно только явно: -PscSkipHevCheck=true (не для релизных сборок).
 val verifyHevLibs = tasks.register("verifyHevLibs") {
     group = "verification"
@@ -229,9 +230,9 @@ val verifyHevLibs = tasks.register("verifyHevLibs") {
     doLast {
         if (skip) { logger.warn("verifyHevLibs: ПРОПУЩЕНО по -PscSkipHevCheck=true"); return@doLast }
         val missing = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64").flatMap { abi ->
-            listOf("libhev-socks5-tunnel.so", "libhevsockstun.so").filter { !libsDir.file("$abi/$it").asFile.isFile }.map { "$abi/$it" }
+            listOf("libhev-socks5-tunnel.so", "libhevsockstun.so", "libcamo.so").filter { !libsDir.file("$abi/$it").asFile.isFile }.map { "$abi/$it" }
         }
-        if (missing.isNotEmpty()) throw GradleException("Сборка остановлена: нет нативных библиотек hev-socks5-tunnel: $missing. Выполните compile-hevtun.sh и скопируйте libs в V2rayNG/app.")
+        if (missing.isNotEmpty()) throw GradleException("Сборка остановлена: нет нативных библиотек: $missing. Выполните compile-hevtun.sh (и скопируйте libs в V2rayNG/app) и compile-camo.sh.")
     }
 }
 tasks.named("preBuild") { dependsOn(verifyHevLibs) }
