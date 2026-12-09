@@ -114,12 +114,12 @@ jobs:
         fileName: "android_keystore.jks"
         encodedString: ${{ secrets.APP_KEYSTORE_BASE64 }}
 
-    - name: Unit tests (Siberia Connect auth, update channel, node memory)
+    - name: Unit tests (Siberia Connect auth, update channel, node memory, dialer persona)
       run: |
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --no-daemon
+        ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --tests "com.v2ray.ang.handler.ScUpdaterTest" --tests "com.v2ray.ang.handler.ScNodeMemoryTest" --tests "com.v2ray.ang.service.DialerRequestPolicyTest" --no-daemon
 
     - name: Upload unit test report
       if: always()

@@ -14,7 +14,6 @@ import kotlinx.coroutines.launch
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -61,46 +60,6 @@ class DialerNativeService : IDialerService {
         private const val CONTROL_LOOP_DELAY_MS = 1000L
         private const val UNARY_BODY_WAIT_TIMEOUT_MS = 15_000L
         private val TOKEN_REGEX = Regex("""/websocket\?token=([^"'\s]+)""")
-        private val METHODS_WITHOUT_BODY = setOf("GET", "HEAD")
-        private val HEADERS_BLACKLIST = hashSetOf(
-            // AI suggest:
-            "host",
-            "content-length",
-            "transfer-encoding",
-            "content-encoding",
-            "connection",
-            "upgrade",
-            "sec-websocket-key",
-            "sec-websocket-version",
-            "sec-websocket-protocol",
-            "Timing-Allow-Origin",
-            // xray
-            "Set-Cookie",
-            "Cookie",
-            "Origin",
-            "Sec-CH-UA",
-            "Sec-CH-UA-Mobile",
-            "Sec-CH-UA-Platform",
-            "DNT",
-            "User-Agent",
-            "Accept-Language",
-            "Cache-Control",
-            "Upgrade-Insecure-Requests",
-            "Sec-Fetch-Site",
-            "Sec-Fetch-Mode",
-            "Sec-Fetch-User",
-            "Sec-Fetch-Dest",
-            "Referer",
-            "Accept",
-            "Priority",
-            "Pragma",
-            "Access-Control-Allow-Origin",
-            "Access-Control-Allow-Credentials",
-            "Access-Control-Allow-Methods",
-            "Access-Control-Allow-Headers",
-            "Access-Control-Expose-Headers",
-            "Access-Control-Max-Age",
-        )
     }
 
     @Volatile
@@ -663,29 +622,13 @@ class DialerNativeService : IDialerService {
             textHandler = { body -> executeRequest(body.toByteArray().takeIf { it.isNotEmpty() }) }
         }
 
-        private fun buildRequest(task: BrowserDialerTask, payload: ByteArray?): Request {
-            val requestBuilder = Request.Builder().url(task.url)
-            // task.extra.headers.forEach { (key, value) -> requestBuilder.header(key, value) }
-            // Just set no cache headers
-            requestBuilder.header("Cache-Control", "no-cache, no-store, must-revalidate")
-            task.extra.referrer?.takeIf { it.isNotBlank() }
-                ?.let { requestBuilder.header("Referer", it) }
-            val taskHeaders = task.extra.headers.filterKeys { key ->
-                val lowerKey = key.lowercase()
-                !HEADERS_BLACKLIST.any { blackKey -> blackKey.equals(lowerKey, ignoreCase = true) }
-            }
-            taskHeaders.forEach { (key, value) -> requestBuilder.header(key, value) }
-
-            val method = task.method.uppercase()
-            val methodAllowsBody = method !in METHODS_WITHOUT_BODY
-            val body = when {
-                methodAllowsBody && payload != null && payload.isNotEmpty() -> payload.toRequestBody(null)
-                methodAllowsBody -> ByteArray(0).toRequestBody(null)
-                else -> null
-            }
-            requestBuilder.method(method, body)
-            return requestBuilder.build()
-        }
+        private fun buildRequest(task: BrowserDialerTask, payload: ByteArray?): Request =
+            DialerRequestPolicy.build(
+                method = task.method,
+                url = task.url,
+                headers = task.extra.headers,
+                payload = payload,
+            )
 
         private fun failAndClose(socket: WebSocket, code: Int, reason: String) {
             try {
@@ -711,6 +654,10 @@ class DialerNativeService : IDialerService {
             val headers: Map<String, String> = emptyMap(),
             // val cookies: Map<String, String> = emptyMap(),
             val protocols: List<String> = emptyList(),
+            /**
+             * Parsed but deliberately not forwarded: `Referer` is a browser header and would
+             * contradict the okhttp persona. See [DialerRequestPolicy].
+             */
             val referrer: String? = null
         )
 
