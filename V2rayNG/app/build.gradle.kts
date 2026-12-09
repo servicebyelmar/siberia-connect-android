@@ -15,11 +15,13 @@ android {
         minSdk = 24
         targetSdk = 37
         // E2E: сборка «прежней» версии для проверки обновления — -PscVersionCode=… -PscVersionName=… (по умолчанию — релизные значения)
-        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 799
-        versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.5.1"
+        versionCode = (project.findProperty("scVersionCode") as String?)?.takeIf { it.isNotBlank() }?.toInt() ?: 800
+        versionName = (project.findProperty("scVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.5.2"
         buildConfigField("boolean", "ICE_UI", "false")
         buildConfigField("boolean", "ICE_TEST", "false")
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
+        // Тестовый контур «Свои»: адрес изолированного сервера (-PsvoiTestBase=http://10.0.2.2:8099). В релизных сборках пусто.
+        buildConfigField("String", "SVOI_TEST_BASE", "\"${(project.findProperty("svoiTestBase") as String?).orEmpty()}\"")
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -76,8 +78,8 @@ android {
             dimension = "form"
             applicationIdSuffix = ".tv"
             // Android TV выпускается отдельно: версия прежняя, дизайн мобильного приложения не затрагивается
-            versionCode = 792
-            versionName = "1.3.2"
+            versionCode = 810
+            versionName = "1.6.0"
         }
         // Тестовая сборка нового интерфейса («ледяной» UI встроен в APK, см. src/icetest/assets/ice):
         // ставится рядом с обычным приложением (…vpn.test), называется «Siberia Connect Тест», не обновляется из прод-канала.

@@ -47,7 +47,7 @@ class ScTvLayoutTest {
     fun allNativeTvButtonsCanReceiveFocusAndShowTheFocusBorder() = withLayout { root, page, main ->
         val wolfRow = children(page).filterIsInstance<FrameLayout>().single()
         val buttons = (children(page) + children(main) + children(wolfRow)).filterIsInstance<Button>()
-        assertEquals(6, buttons.size)
+        assertEquals(7, buttons.size)
         buttons.forEach { it.visibility = View.VISIBLE }
         layout(root, 1280, 720)
 

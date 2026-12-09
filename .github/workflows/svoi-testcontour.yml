@@ -1,0 +1,135 @@
+name: Svoi test contour
+
+# Тестовый TV APK «Свои» (адрес изолированного сервера прошит) + сценарий через интерфейс APK на эмуляторе Android TV.
+# Боевые адреса, бот и платежи не используются.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/svoi-tv-testcontour
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+          fetch-depth: '0'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --channel=0 --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
+          sed -i '10i\
+          \
+              ndkVersion = "30.0.16248370"' ${{ github.workspace }}/V2rayNG/app/build.gradle.kts
+
+      - name: Restore cached libhevtun
+        id: cache-libhevtun-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/libs
+          key: libhevtun-${{ runner.os }}-${{ env.NDK_HOME }}-${{ hashFiles('.git/modules/hev-socks5-tunnel/HEAD') }}-${{ hashFiles('compile-hevtun.sh') }}
+
+      - name: Build libhevtun
+        if: steps.cache-libhevtun-restore.outputs.cache-hit != 'true'
+        run: bash compile-hevtun.sh
+
+      - name: Copy libhevtun
+        run: cp -r ${{ github.workspace }}/libs ${{ github.workspace }}/V2rayNG/app
+
+      - name: Fetch AndroidLibXrayLite tag
+        run: |
+          pushd AndroidLibXrayLite
+          echo "CURRENT_TAG=$(git describe --tags --abbrev=0)" >> $GITHUB_ENV
+          popd
+
+      - name: Download libv2ray
+        uses: robinraju/release-downloader@v1.13
+        with:
+          repository: '2dust/AndroidLibXrayLite'
+          tag: ${{ env.CURRENT_TAG }}
+          fileName: 'libv2ray.aar'
+          out-file-path: V2rayNG/app/libs/
+
+      - name: Setup Java
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Unit tests (Svoi + endpoints)
+        run: |
+          cd ${{ github.workspace }}/V2rayNG
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew testPlaystoreMobileDebugUnitTest --tests "com.v2ray.ang.ui.sc.*" --no-daemon
+
+      - name: Build test TV APK (test server address baked in)
+        run: |
+          cd ${{ github.workspace }}/V2rayNG
+          ./gradlew assemblePlaystoreTvDebug -PsvoiTestBase=http://10.0.2.2:8099 --no-daemon
+          mkdir -p ${{ github.workspace }}/apk
+          APK=$(find app/build/outputs/apk -name '*.apk' | grep -i universal | head -1)
+          [ -n "$APK" ] || APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          echo "APK: $APK"
+          cp "$APK" ${{ github.workspace }}/apk/tv.apk
+          sha256sum ${{ github.workspace }}/apk/tv.apk
+
+      - name: Server unit tests and server-level e2e
+        run: |
+          cd svoi-backend
+          python3 -m unittest test_svoi
+          python3 e2e_svoi.py
+
+      - name: Get xray-core (test nodes)
+        run: |
+          mkdir -p xray && cd xray
+          curl -sL -o x.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          unzip -oq x.zip && chmod +x xray && ./xray version | head -1
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Demo on Android TV emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          disable-animations: true
+          ram-size: 3072M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -dns-server 8.8.8.8,1.1.1.1
+          script: bash e2e/svoi_demo.sh
+
+      - name: Upload demo results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: svoi-demo
+          path: demo_out
+          if-no-files-found: ignore
+
+      - name: Upload test TV APK
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: svoi-test-tv-apk
+          path: apk/tv.apk
+          if-no-files-found: ignore

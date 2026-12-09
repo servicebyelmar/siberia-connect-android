@@ -87,6 +87,8 @@ class CoreVpnService : VpnService(), ServiceControl {
             return START_NOT_STICKY
         }
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Service command received, systemVpnStart=$isSystemVpnStart")
+        // Before setupVpnService(): tun2socks reads the SOCKS port there, ahead of the core start.
+        if (!CoreServiceManager.isRunning()) SettingsManager.prepareSocksPort()
         if (!setupVpnService()) {
             unlockStart()
             // Stop service if setup fails to avoid infinite restart loops (START_STICKY)

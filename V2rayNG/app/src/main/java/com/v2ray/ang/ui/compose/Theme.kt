@@ -232,7 +232,7 @@ private val ArcticScheme = darkColorScheme(
 )
 
 @Composable
-fun SiberiaArcticTheme(content: @Composable () -> Unit) {
+fun SiberiaArcticTheme(fillBackground: Boolean = true, content: @Composable () -> Unit) {
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -245,6 +245,7 @@ fun SiberiaArcticTheme(content: @Composable () -> Unit) {
         }
     }
     MaterialTheme(colorScheme = ArcticScheme) {
-        Box(Modifier.fillMaxSize().background(SiberiaColors.Bg)) { content() }
+        // fillBackground=false: слой лежит поверх другого экрана (WebView) и не должен его закрывать, пока в нём нечего показывать
+        Box(if (fillBackground) Modifier.fillMaxSize().background(SiberiaColors.Bg) else Modifier.fillMaxSize()) { content() }
     }
 }

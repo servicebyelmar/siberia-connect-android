@@ -359,7 +359,8 @@ class ScActivity : ComponentActivity() {
         frame.addView(
             ComposeView(this).apply {
                 setContent {
-                    SiberiaArcticTheme {
+                    // 1.5.2: без фона — заставка рисует свой фон сама, а скрытая не должна закрывать WebView
+                    SiberiaArcticTheme(fillBackground = false) {
                         val st by updVm.state.collectAsStateWithLifecycle()
                         ScUpdateOverlay(st, onLater = updVm::later, onContinue = updVm::dismissError)
                     }

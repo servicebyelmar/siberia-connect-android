@@ -30,6 +30,9 @@ import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import kotlin.random.Random
 
 object SettingsManager {
@@ -261,9 +264,71 @@ object SettingsManager {
             if (IsDynamicSocksPort()) {
                 runtimeSocksPort ?: refreshRuntimeSocksPort()
             } else {
-                Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_SOCKS_PORT), AppConfig.PORT_SOCKS.toInt())
+                activeSocksPortOverride() ?: configuredSocksPort()
             }
         return port ?: AppConfig.PORT_SOCKS.toInt()
+    }
+
+    private fun configuredSocksPort(): Int =
+        Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_SOCKS_PORT), AppConfig.PORT_SOCKS.toInt())
+
+    /** Fallback port written by [prepareSocksPort]; stored in multi-process MMKV so the UI process reads the same port as the daemon. */
+    private fun activeSocksPortOverride(): Int? =
+        MmkvManager.decodeSettingsInt(AppConfig.PREF_ACTIVE_SOCKS_PORT, 0).takeIf { it in 1..65535 }
+
+    /**
+     * Resolves the SOCKS port for a new core start. Must be called by the run-mode service before
+     * anything reads [getSocksPort] for that start (the VPN mode's tun2socks reads it before the core
+     * starts) and never while the core is running, or consumers would split across two ports.
+     *
+     * If the configured port is already bound (another proxy app, or the previous core still
+     * releasing its listener), a free port is chosen and shared through MMKV until the next start.
+     * Dynamic-port mode keeps its own per-process random port and is left as is.
+     */
+    fun prepareSocksPort() {
+        MmkvManager.encodeSettings(AppConfig.PREF_ACTIVE_SOCKS_PORT, 0)
+        if (IsDynamicSocksPort()) return
+        val configured = configuredSocksPort()
+        val wildcard = MmkvManager.decodeSettingsBool(AppConfig.PREF_PROXY_SHARING)
+        val needsHttpPort = !Utils.isXray()
+        val chosen = chooseSocksPort(
+            configured = configured,
+            isFree = { isSocksPortFree(it, wildcard) && (!needsHttpPort || isSocksPortFree(it + 1, wildcard)) },
+            nextCandidate = { Utils.findRandomFreePort() },
+        )
+        if (chosen != configured) {
+            MmkvManager.encodeSettings(AppConfig.PREF_ACTIVE_SOCKS_PORT, chosen)
+            LogUtil.w(AppConfig.TAG, "StartCore-Port: SOCKS port $configured is in use, using $chosen for this start")
+        }
+    }
+
+    /**
+     * Pure decision for [prepareSocksPort]: the configured port when it is free, otherwise the first
+     * free candidate, otherwise the configured port (the core then reports the original bind error).
+     */
+    internal fun chooseSocksPort(
+        configured: Int,
+        isFree: (Int) -> Boolean,
+        nextCandidate: () -> Int,
+        attempts: Int = 5,
+    ): Int {
+        if (isFree(configured)) return configured
+        repeat(attempts) {
+            val candidate = runCatching(nextCandidate).getOrNull() ?: return@repeat
+            if (candidate != configured && candidate in 1..65534 && isFree(candidate)) return candidate
+        }
+        return configured
+    }
+
+    private fun isSocksPortFree(port: Int, wildcard: Boolean): Boolean = try {
+        ServerSocket().use { socket ->
+            socket.reuseAddress = true
+            val address = if (wildcard) InetSocketAddress(port) else InetSocketAddress(AppConfig.LOOPBACK, port)
+            socket.bind(address)
+        }
+        true
+    } catch (e: IOException) {
+        false
     }
 
     @Synchronized
