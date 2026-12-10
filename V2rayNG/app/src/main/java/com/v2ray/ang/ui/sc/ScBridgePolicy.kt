@@ -11,7 +11,7 @@ object ScBridgePolicy {
     const val PASTE_TOUCH_WINDOW_MS = 10_000L
 
     /** Страница верхнего уровня — наш кабинет? */
-    fun isTrustedPage(url: String?, allowedAuthorities: Set<String>): Boolean =
+    fun isTrustedPage(url: String?, allowedAuthorities: Collection<String>): Boolean =
         !url.isNullOrBlank() && allowedAuthorities.any { url.startsWith("https://$it/") }
 
     /** Буфер обмена читаем только сразу после касания — не по таймеру страницы. */
