@@ -614,4 +614,8 @@
     <string name="sc_upd_err_rejected">Обновление не прошло проверку и отклонено.</string>
     <string name="sc_upd_err_installer">Не удалось открыть установщик Android.</string>
     <string name="sc_upd_continue">Продолжить</string>
+    <string name="sc_confirm_login">Войти в этот аккаунт на этом устройстве?</string>
+    <string name="sc_confirm_link">Открыть ссылку в другом приложении?</string>
+    <string name="sc_confirm_logout">Выйти из аккаунта на этом устройстве? VPN отключится.</string>
+    <string name="sc_link_invalid">Ссылка входа недействительна или устарела.</string>
 </resources>
