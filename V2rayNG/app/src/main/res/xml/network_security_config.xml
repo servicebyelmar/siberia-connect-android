@@ -1,17 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<network-security-config xmlns:tools="http://schemas.android.com/tools">
-    <base-config cleartextTrafficPermitted="true">
+<network-security-config>
+    <!-- Прод: только системные корни (пользовательский CA выключен) и без cleartext. -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates
-                src="user"
-                tools:ignore="AcceptsUserCertificates" />
         </trust-anchors>
     </base-config>
-    <!-- sec_v4: наши серверы — только сертификаты от корней Let's Encrypt (ISRG Root X1/X2) -->
+    <!-- Локальный веб-пейджер (DialerWebviewService) отдаёт страницу по http://127.0.0.1:<port>/. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+    <!-- sec_v4: наши серверы — только сертификаты от корней Let's Encrypt (ISRG Root X1/X2).
+         Пины на корни, а не на листья: переживают перевыпуск сертификата (Let's Encrypt — каждые ~60 дней). -->
     <domain-config>
         <domain includeSubdomains="false">snezhnet.duckdns.org</domain>
         <domain includeSubdomains="false">sibirapp.duckdns.org</domain>
+        <domain includeSubdomains="false">sibir-cloud-api.ru</domain>
+        <domain includeSubdomains="false">sibir-cloud-api.site</domain>
         <pin-set expiration="2030-01-01">
             <pin digest="SHA-256">C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</pin>
             <pin digest="SHA-256">diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=</pin>

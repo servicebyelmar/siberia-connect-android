@@ -235,7 +235,7 @@ object ScTelemetry {
     }
 
     private fun http204(): Boolean = try {
-        val c = URL("http://connectivitycheck.gstatic.com/generate_204").openConnection() as HttpURLConnection
+        val c = URL("https://connectivitycheck.gstatic.com/generate_204").openConnection() as HttpURLConnection
         c.connectTimeout = 2500
         c.readTimeout = 2500
         val ok = c.responseCode in 200..399
