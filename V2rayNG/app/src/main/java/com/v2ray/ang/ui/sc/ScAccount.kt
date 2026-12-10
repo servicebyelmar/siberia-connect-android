@@ -215,6 +215,23 @@ class ScAccount(private val prefs: SharedPreferences, private val did: () -> Str
         return st
     }
 
+    /**
+     * Проверка токена из ссылки входа до его применения: сервер знает такой вход?
+     * Ничего не сохраняет и не стирает — в отличие от [status], поэтому мусорная ссылка
+     * не может довести до 401 и потери текущего аккаунта.
+     *
+     * @return true — сервер принял токен; false — отверг; null — сети нет, ответа не было.
+     */
+    fun probe(t: String): Boolean? {
+        val v = t.trim()
+        // Формат разбора тот же, что у ссылки входа: решает сервер, а не наши догадки о длине.
+        if (!ScDeepLink.isToken(v)) return false
+        val body = JSONObject().put("did", did()).put("platform", "android").put("device_name", ScSecureStore.deviceName())
+        val (code, r) = post("status", body, v)
+        if (code == 0) return null
+        return code == 200 && r != null
+    }
+
     sealed class Activation {
         data class Ok(val link: String, val days: Int) : Activation()
         /** Ключ привязан к другому устройству; [untilMs] — когда можно перепривязать. */

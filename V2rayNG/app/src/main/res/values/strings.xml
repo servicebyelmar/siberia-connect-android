@@ -611,4 +611,8 @@
     <string name="sc_upd_err_rejected">The update did not pass verification and was discarded.</string>
     <string name="sc_upd_err_installer">Could not open the Android installer.</string>
     <string name="sc_upd_continue">Continue</string>
+    <string name="sc_confirm_login">Sign in to this account on this device?</string>
+    <string name="sc_confirm_link">Open this link in another app?</string>
+    <string name="sc_confirm_logout">Sign out of this account on this device? The VPN will be disconnected.</string>
+    <string name="sc_link_invalid">This sign-in link is invalid or has expired.</string>
 </resources>
