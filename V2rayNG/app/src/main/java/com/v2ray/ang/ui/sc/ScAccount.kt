@@ -29,6 +29,8 @@ class ScAccount(private val prefs: SharedPreferences, private val did: () -> Str
         private const val K_REG_DONE = "auto_reg_done"
         private const val K_GUEST = "acc_guest"
         private const val K_DEAD = "dead_token"
+        /** Токены сервера — URL-safe base64 (secrets.token_urlsafe): только эти символы и разумная длина. */
+        private val TOKEN_FORMAT = Regex("^[A-Za-z0-9_-]{16,100}$")
         val BAD_STATES = setOf("expired", "blocked", "device_limit", "no_account")
     }
 
@@ -168,9 +170,10 @@ class ScAccount(private val prefs: SharedPreferences, private val did: () -> Str
     /** Кабинет вошёл/вышел — запоминаем его токен (один аккаунт на всё приложение). */
     fun adopt(t: String) {
         val v = t.trim()
-        if (v.length > 100 || v == token) return
         if (v.isEmpty()) { signOut(); return }                    // кабинет вышел — выходим целиком
+        if (v == token) return
         if (v == deadToken()) return                              // 1.2.6: отозванный токен обратно не принимаем
+        if (!TOKEN_FORMAT.matches(v)) return                      // не токен: мусор из localStorage не сохраняем
         prefs.edit().putString(K_TOKEN, v).putBoolean(K_FROM_INSTALL, false).putBoolean(K_REG_DONE, true)
             .putBoolean(K_GUEST, false).remove(K_DEAD).apply()
     }
