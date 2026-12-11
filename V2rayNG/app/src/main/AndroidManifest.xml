@@ -43,6 +43,15 @@
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Android 11+: без этого queryIntentActivities для APK вернёт пустой список и явный grant URI не сработает.
+         Удалить вместе с перебором целей в ScActivity.openInstaller, если установщик начнёт запускаться без запроса. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+
     <!-- Бэкап выключен: в shared_prefs, MMKV и localStorage кабинета лежат токен входа и ключ подписки. -->
     <application
         android:name=".AngApplication"

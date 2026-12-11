@@ -112,6 +112,18 @@ object ScUpdater {
         cancelled: () -> Boolean = { false },
     ): Download {
         dir.mkdirs()
+        // 1.5.3: проверенный пакет из прошлой попытки не качаем заново: установщик мог быть закрыт пользователем,
+        // а повторная загрузка 70+ МБ на мобильном интернете часто и выглядит как «зависло на 100%».
+        val target = File(dir, meta.file)
+        if (target.exists() &&
+            (meta.size <= 0 || target.length() == meta.size) &&
+            runCatching { sha256Of(target) }.getOrNull() == meta.sha256
+        ) {
+            Log.i(TAG, "пакет уже скачан и проверен: ${target.name}")
+            writeMarker(dir, meta)
+            onProgress(100)
+            return Download.Ok(target)
+        }
         val part = File(dir, "dl.part")
         var reason = Reason.NETWORK
         for (host in hosts) {
@@ -144,6 +156,9 @@ object ScUpdater {
                                     if (p != last) { last = p; onProgress(p) }
                                 }
                             }
+                            // файл должен быть полностью записан на диск и закрыт ДО проверки и запуска установщика
+                            out.flush()
+                            out.fd.sync()
                         }
                     }
                     if ((meta.size > 0 && done != meta.size) || (total > 0 && done != total)) {
@@ -156,6 +171,7 @@ object ScUpdater {
                 val f = File(dir, meta.file)
                 f.delete()
                 if (!part.renameTo(f)) { part.delete(); reason = Reason.NETWORK; continue }
+                writeMarker(dir, meta)
                 return Download.Ok(f)
             } catch (_: Exception) {
                 part.delete(); reason = Reason.NETWORK
@@ -165,6 +181,27 @@ object ScUpdater {
     }
 
     private fun cleanCancel(part: File): Download { part.delete(); return Download.Cancelled }
+
+    /**
+     * 1.5.3: запоминает версию скачанного пакета рядом с ним. По этой отметке [cleanupInstalled] удаляет кэш
+     * на следующем запуске, уже без обращения к сети.
+     */
+    private fun writeMarker(dir: File, meta: Meta) {
+        runCatching { File(dir, DOWNLOADED_MARKER).writeText(meta.versionCode.toString()) }
+            .onFailure { Log.w(TAG, "не удалось запомнить версию пакета: ${it.javaClass.simpleName}") }
+    }
+
+    /**
+     * 1.5.3: убирает скачанный пакет, когда его версия уже установлена. Проверка идёт при запуске до сети:
+     * после успешного обновления 70+ МБ не остаются в кэше навсегда, даже если канал недоступен.
+     * Если установленная версия старше отметки, пакет нужен для установки и не трогается.
+     */
+    fun cleanupInstalled(dir: File, installedCode: Int) {
+        val downloaded = runCatching { File(dir, DOWNLOADED_MARKER).readText().trim().toInt() }.getOrNull() ?: return
+        if (downloaded > installedCode) return
+        Log.i(TAG, "пакет $downloaded уже установлен: удаляю кэш обновлений")
+        runCatching { dir.deleteRecursively() }
+    }
 
     fun sha256Of(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
@@ -191,20 +228,91 @@ object ScUpdater {
         val code = (if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()) % CODE_MOD
         if (code != meta.versionCode.toLong()) return "версия в файле $code не совпала с каналом ${meta.versionCode}"
         if (code <= installedCode) return "версия не выше установленной"
-        val mine = pm.getPackageInfo(ctx.packageName, flags)
-        val a = certs(info)
-        val b = certs(mine)
-        if (a.isEmpty() || a != b) return "подпись не совпала с установленным приложением"
+        val mine = certs(pm.getPackageInfo(ctx.packageName, flags))
+        val a = archiveCerts(pm, file, info)
+        Log.i(TAG, "подпись пакета: ${a.joinToString { it.take(12) }}; установленного: ${mine.joinToString { it.take(12) }}")
+        if (a.isEmpty() || a != mine) return "подпись не совпала с установленным приложением"
         return null
     }
 
+    /**
+     * 1.5.3: сертификаты СКАЧАННОГО пакета. На Android 9–10 getPackageArchiveInfo(GET_SIGNING_CERTIFICATES) возвращает
+     * архив без signingInfo, поэтому 1.5.0–1.5.2 отвергали ЛЮБОЕ обновление («не прошло проверку»). Порядок:
+     * signingInfo → старый флаг GET_SIGNATURES → собственный разбор блока подписи APK v2/v3.
+     * Удалить обход вместе с GET_SIGNATURES, когда minSdk станет 30: на Android 11+ архивного signingInfo достаточно.
+     */
     @Suppress("DEPRECATION")
-    private fun certs(info: android.content.pm.PackageInfo): Set<String> {
+    internal fun archiveCerts(pm: PackageManager, file: File, info: android.content.pm.PackageInfo?): Set<String> {
+        certs(info).takeIf { it.isNotEmpty() }?.let { return it }
+        runCatching { pm.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES) }.getOrNull()
+            ?.signatures.orEmpty()
+            .map { hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.toSet()
+            .takeIf { it.isNotEmpty() }?.let { Log.i(TAG, "подпись архива: через GET_SIGNATURES"); return it }
+        return runCatching { signingBlockCerts(file) }.getOrDefault(emptySet())
+            .also { if (it.isNotEmpty()) Log.i(TAG, "подпись архива: из блока подписи APK") }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun certs(info: android.content.pm.PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
         val sigs = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
         return sigs.orEmpty().map { hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.toSet()
     }
 
+    /**
+     * SHA-256 сертификата первого подписанта из блока подписи APK (схемы v2 0x7109871a / v3 0xf05368c0), без Android API.
+     * Целостность самого файла уже проверена суммой из канала; здесь — только чей это ключ. Пусто — блок не найден.
+     */
+    internal fun signingBlockCerts(file: File): Set<String> {
+        java.io.RandomAccessFile(file, "r").use { f ->
+            val len = f.length()
+            val tailLen = minOf(len, 65_557L).toInt()
+            val tail = ByteArray(tailLen)
+            f.seek(len - tailLen); f.readFully(tail)
+            var eocd = -1
+            for (i in tailLen - 22 downTo 0) {
+                if (tail[i] == 0x50.toByte() && tail[i + 1] == 0x4b.toByte() && tail[i + 2] == 0x05.toByte() && tail[i + 3] == 0x06.toByte()) { eocd = i; break }
+            }
+            if (eocd < 0) return emptySet()
+            val cd = le32(tail, eocd + 16)
+            if (cd < 32 || cd > len) return emptySet()
+            val foot = ByteArray(24)
+            f.seek(cd - 24); f.readFully(foot)
+            if (String(foot, 8, 16, Charsets.US_ASCII) != "APK Sig Block 42") return emptySet()
+            val size = le64(foot, 0)
+            // блок занимает size + 8 байт и должен целиком лежать перед central directory
+            if (size < 24 || size > cd - 8) return emptySet()
+            val block = ByteArray((size - 24).toInt())
+            f.seek(cd - size - 8 + 8); f.readFully(block)
+            var p = 0
+            while (p + 12 <= block.size) {
+                val l = le64(block, p).toInt()
+                val id = le32(block, p + 8).toInt()
+                if (l < 4 || p + 8 + l > block.size) return emptySet()
+                if (id == 0x7109871a || id == 0xf05368c0.toInt()) {
+                    var q = p + 12
+                    q += 4                       // длина последовательности подписантов
+                    q += 4                       // длина первого подписанта
+                    q += 4                       // длина signed data
+                    val dl = le32(block, q).toInt(); q += 4 + dl   // дайджесты
+                    q += 4                       // длина последовательности сертификатов
+                    val c1 = le32(block, q).toInt(); q += 4
+                    if (c1 <= 0 || q + c1 > block.size) return emptySet()
+                    return setOf(hex(MessageDigest.getInstance("SHA-256").digest(block.copyOfRange(q, q + c1))))
+                }
+                p += 8 + l
+            }
+        }
+        return emptySet()
+    }
+
+    private fun le32(b: ByteArray, o: Int): Long =
+        (b[o].toLong() and 0xff) or ((b[o + 1].toLong() and 0xff) shl 8) or ((b[o + 2].toLong() and 0xff) shl 16) or ((b[o + 3].toLong() and 0xff) shl 24)
+
+    private fun le64(b: ByteArray, o: Int): Long = le32(b, o) or (le32(b, o + 4) shl 32)
+
     private const val TAG = "ScUpdater"
+    internal const val DOWNLOADED_MARKER = "dl.version"
     private const val PER_HOST_MS = 4_000L
     private const val MAX_META_CHARS = 16_384
 }

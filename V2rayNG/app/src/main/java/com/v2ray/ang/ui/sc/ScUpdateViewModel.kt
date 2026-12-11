@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.handler.ScUpdater
+import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,7 @@ interface ScUpdateBackend {
     fun verify(file: File, meta: ScUpdater.Meta): String?
     fun canInstall(): Boolean
     fun cleanup()
+    fun cleanupInstalled()
     fun discard(file: File)
 }
 
@@ -52,6 +54,9 @@ interface ScUpdateBackend {
  * 1.5.0: проверка обновления при запуске (на заставке) и в фоне.
  * Порядок: проверка канала (не дольше [GATE_BUDGET_MS]) → если версия выше, скачиваем и проверяем пакет → штатный установщик Android.
  * «Позже», ошибка или отмена установки запоминаются на весь сеанс: ту же версию в этом запуске повторно не предлагаем.
+ * 1.5.3: проверенный пакет НЕ удаляется при «Позже» и при возврате из установщика — установщик мог ещё читать файл,
+ * а повторная загрузка 70+ МБ на мобильном интернете выглядит как зависание. Файл убирает [ScUpdateBackend.cleanup],
+ * когда версия уже установлена, а [ScUpdateBackend.cleanupInstalled] — при запуске, ещё до сети.
  */
 class ScUpdateViewModel internal constructor(
     app: Application,
@@ -98,6 +103,8 @@ class ScUpdateViewModel internal constructor(
         lastTryAt = clock()
         job = viewModelScope.launch(io) {
             if (showChecking) _state.value = ScUpdateUiState(UpdatePhase.Checking)
+            // сначала убираем пакет, который уже установлен, — даже если сеть недоступна
+            backend.cleanupInstalled()
             val meta = backend.fetch(budgetMs)
             if (meta == null) { hide(); return@launch }
             lastOkAt = clock()
@@ -110,7 +117,13 @@ class ScUpdateViewModel internal constructor(
                 is ScUpdater.Download.Cancelled -> hide()
                 is ScUpdater.Download.Failed -> fail(meta.versionCode, if (r.reason == ScUpdater.Reason.NETWORK) UpdateError.Network else UpdateError.Corrupt)
                 is ScUpdater.Download.Ok -> {
-                    val why = backend.verify(r.file, meta)
+                    // «Позже» мог нажаться, пока блокирующая загрузка/проверка ещё шла: после отмены установщик не открываем
+                    if (!isActive || _state.value.phase != UpdatePhase.Downloading) return@launch
+                    // проверка пакета не должна оставить экран на «100%»: любая ошибка — это понятное сообщение, а не зависание
+                    val why = runCatching { backend.verify(r.file, meta) }
+                        // журнал не должен ломать обновление, если настройки логов ещё недоступны
+                        .onFailure { runCatching { LogUtil.e("ScUpdater", "проверка пакета: ${it.javaClass.simpleName}", it) } }
+                        .getOrElse { "проверка пакета не удалась: ${it.javaClass.simpleName}" }
                     if (why != null) {
                         backend.discard(r.file)
                         fail(meta.versionCode, UpdateError.Rejected)
@@ -133,21 +146,18 @@ class ScUpdateViewModel internal constructor(
         _effects.trySend(ScUpdateEffect.Install(file))
     }
 
-    /** «Позже» (или закрыли окно): скачивание прерывается, эту версию в этом сеансе не предлагаем. */
+    /** «Позже» (или закрыли окно): скачивание прерывается, эту версию в этом сеансе не предлагаем. Скачанный пакет остаётся. */
     fun later() {
         if (_state.value.phase == UpdatePhase.Hidden) return
         job?.cancel()
         if (currentCode > 0) declinedCode = currentCode
-        pendingFile?.let { backend.discard(it) }
         pendingFile = null
         hide()
     }
 
-    /** Системный установщик не открылся. */
+    /** Системный установщик не открылся: пакет оставляем, чтобы повтор не требовал новой загрузки. */
     fun installerFailed() {
         if (currentCode > 0) declinedCode = currentCode
-        pendingFile?.let { backend.discard(it) }
-        pendingFile = null
         _state.value = ScUpdateUiState(UpdatePhase.Failed, error = UpdateError.InstallerMissing)
     }
 
@@ -155,10 +165,8 @@ class ScUpdateViewModel internal constructor(
     fun onResumed() {
         when (_state.value.phase) {
             UpdatePhase.InstallerOpen -> {
-                // дошли до сюда — установка отменена или не началась: открываем действующую версию
+                // установка отменена или не удалась: файл оставляем — установщик мог ещё читать его
                 if (currentCode > 0) declinedCode = currentCode
-                pendingFile?.let { backend.discard(it) }
-                pendingFile = null
                 hide()
             }
             UpdatePhase.NeedPermission -> {
@@ -200,6 +208,7 @@ class ScUpdateViewModel internal constructor(
         override fun canInstall() =
             android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || app.packageManager.canRequestPackageInstalls()
         override fun cleanup() { runCatching { dir.deleteRecursively(); File(app.cacheDir, "upd").deleteRecursively() } }
+        override fun cleanupInstalled() = ScUpdater.cleanupInstalled(dir, installedCode)
         override fun discard(file: File) { runCatching { file.delete() } }
     }
 

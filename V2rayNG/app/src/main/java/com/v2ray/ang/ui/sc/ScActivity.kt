@@ -65,6 +65,7 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.ui.main.MainActivity
+import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -1142,14 +1143,51 @@ class ScActivity : ComponentActivity() {
 
     private fun updHandle(effect: ScUpdateEffect) {
         when (effect) {
-            is ScUpdateEffect.Install -> runCatching {
-                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.scupdate", effect.file)
-                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            }.onFailure { updVm.installerFailed() }
-            ScUpdateEffect.OpenInstallSettings -> runCatching {
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-            }.onFailure { updVm.installerFailed() }
+            is ScUpdateEffect.Install -> openInstaller(effect.file)
+            ScUpdateEffect.OpenInstallSettings -> openInstallPermission()
+        }
+    }
+
+    /**
+     * Открывает штатный установщик Android. Флаги и ClipData передают ему право читать наш FileProvider-URI;
+     * явный grantUriPermission нужен OEM-установщикам, которые игнорируют флаг неявного интента.
+     * Любая ошибка видна пользователю и в журнале, а не тонет в пустом runCatching.
+     */
+    private fun openInstaller(file: java.io.File) {
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.scupdate", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .setClipData(ClipData.newRawUri("update", uri))
+            runCatching {
+                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).forEach {
+                    grantUriPermission(it.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }.onFailure { LogUtil.e(AppConfig.TAG, "update: не удалось выдать URI установщику", it) }
+            startActivity(intent)
+            LogUtil.i(AppConfig.TAG, "update: открыт системный установщик ${file.name}")
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "update: не удалось открыть установщик", e)
+            Toast.makeText(this, R.string.sc_upd_err_installer, Toast.LENGTH_LONG).show()
+            updVm.installerFailed()
+        }
+    }
+
+    /** Экран «Установка неизвестных приложений»; если его нет — сведения о приложении, иначе честная ошибка. */
+    private fun openInstallPermission() {
+        val app = Uri.parse("package:$packageName")
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "update: нет экрана разрешения установки", e)
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e2: Exception) {
+                LogUtil.e(AppConfig.TAG, "update: не удалось открыть настройки приложения", e2)
+                Toast.makeText(this, R.string.sc_upd_err_installer, Toast.LENGTH_LONG).show()
+                updVm.installerFailed()
+            }
         }
     }
 
