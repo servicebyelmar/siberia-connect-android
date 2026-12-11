@@ -1174,10 +1174,12 @@ class ScActivity : ComponentActivity() {
     private fun openInstaller(file: java.io.File) {
         try {
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.scupdate", file)
+            // По шагам, без цепочки вызовов: результат сеттеров не нужен, а цепочка сбивала вывод типа
+            // (переменная получала Unit вместо Intent). На поведение это не влияет.
             val intent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .setClipData(ClipData.newRawUri("update", uri))
+            intent.setDataAndType(uri, "application/vnd.android.package-archive")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.setClipData(ClipData.newRawUri("update", uri))
             runCatching<Unit> {
                 // обычный for, а не forEach: inline-лямбда внутри runCatching заставляет компилятор выводить её
                 // параметр из типа платформенного списка и снова даёт NONE_APPLICABLE на queryIntentActivities
