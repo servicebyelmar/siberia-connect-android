@@ -1160,9 +1160,9 @@ class ScActivity : ComponentActivity() {
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .setClipData(ClipData.newRawUri("update", uri))
-            runCatching {
-                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).forEach {
-                    grantUriPermission(it.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching<Unit> {
+                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).forEach { info ->
+                    grantUriPermission(info.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             }.onFailure { LogUtil.e(AppConfig.TAG, "update: не удалось выдать URI установщику", it) }
             startActivity(intent)
