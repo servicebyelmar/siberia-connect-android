@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -1149,6 +1150,23 @@ class ScActivity : ComponentActivity() {
     }
 
     /**
+     * Кто откроет установщик для нашего URI. С API 33 у queryIntentActivities две перегрузки (ResolveInfoFlags и
+     * устаревшая Int), и в одном выражении вывод типа не сходится: компилятор бракует обе (NONE_APPLICABLE).
+     * Поэтому разводим по версии. Ветка else нужна OEM-установщикам Android 9–12, где флагового варианта нет;
+     * удалить её и подавление вместе с повышением minSdk до 33.
+     */
+    @Suppress("DEPRECATION")
+    private fun installerActivities(intent: Intent): List<ResolveInfo> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+            )
+        } else {
+            packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+
+    /**
      * Открывает штатный установщик Android. Флаги и ClipData передают ему право читать наш FileProvider-URI;
      * явный grantUriPermission нужен OEM-установщикам, которые игнорируют флаг неявного интента.
      * Любая ошибка видна пользователю и в журнале, а не тонет в пустом runCatching.
@@ -1161,7 +1179,9 @@ class ScActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .setClipData(ClipData.newRawUri("update", uri))
             runCatching<Unit> {
-                packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).forEach { info ->
+                // обычный for, а не forEach: inline-лямбда внутри runCatching заставляет компилятор выводить её
+                // параметр из типа платформенного списка и снова даёт NONE_APPLICABLE на queryIntentActivities
+                for (info in installerActivities(intent)) {
                     grantUriPermission(info.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             }.onFailure { LogUtil.e(AppConfig.TAG, "update: не удалось выдать URI установщику", it) }
