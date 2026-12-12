@@ -22,9 +22,9 @@ import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 1.2.6: подписка и выбор сервера без привязки к Activity — общий слой для ТВ-приложения и фонового сторожа
- * (ScWatchdog). Логика та же, что в ScActivity (мобильное приложение), но без WebView.
- * TODO: перевести ScActivity на этот объект и убрать дубли (отдельным шагом, с проверкой на устройстве).
+ * 1.2.6: подписка и выбор сервера без привязки к Activity — общий слой для ТВ-приложения, фонового сторожа
+ * (ScWatchdog) и мобильного ScActivity. Подписка реализована только здесь: ScActivity передаёт контекст и id
+ * устройства, поэтому поведение и JSON-ответы совпадают во всех трёх местах.
  */
 object ScVpn {
     fun ourSub(): SubscriptionCache? =
@@ -40,7 +40,7 @@ object ScVpn {
         ScSecureStore.clearKey(ctx)
     }
 
-    private fun placeholderOnly(): Boolean {
+    fun placeholderOnly(): Boolean {
         val sub = ourSub() ?: return true
         val list = MmkvManager.decodeServerList(sub.guid)
         return list.isNotEmpty() && list.all { MmkvManager.decodeServerConfig(it)?.server == "127.0.0.1" }

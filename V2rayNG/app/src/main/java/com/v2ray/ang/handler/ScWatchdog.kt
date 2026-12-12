@@ -1,8 +1,10 @@
 package com.v2ray.ang.handler
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import com.v2ray.ang.AngApplication
 import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreNativeManager
@@ -33,26 +35,34 @@ import java.net.URL
  * 1.2.6:
  *  • раз в 3 минуты — статус ключа на сервере: ключ перевыпустили → ставим новый и перезапускаем ядро; подписка кончилась,
  *    заблокирован, ключ отозван → VPN выключается (а не висит «Подключено» без трафика);
- *  • раз в 5 минут и сразу после смены сети — реальный объём через туннель (~128 КБ): 204 проходит, а поток обрывается
- *    (заморозка ТСПУ) — два провала подряд → следующий сервер. Трафик: ~37 МБ в сутки.
+ *  • реальный объём через туннель (~128 КБ) и сразу после смены сети: 204 проходит, а поток обрывается
+ *    (заморозка ТСПУ) — два провала подряд → следующий сервер.
+ *
+ * Аудит №10: темп выбирается по сети и заряду ([tickEvery], [bulkEvery]). На лимитной (мобильной) сети радио будим реже,
+ * в режиме энергосбережения — ещё реже, на Wi-Fi — как раньше. Объём на мобильной сети — раз в 15 минут (~12 МБ в сутки
+ * вместо ~37), в экономии заряда — раз в 30 минут.
  */
 class ScWatchdog(private val reload: () -> Boolean) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     private var lastFailover = 0L
-    private var tickN = 0
+    private var lastAccount = 0L
+    private var lastBulk = 0L
     private var bulkFails = 0
     @Volatile private var forceBulk = false
 
     fun start() {
         stop()
-        tickN = 0
+        val now = System.currentTimeMillis()
+        lastAccount = now
+        lastBulk = now
         bulkFails = 0
         job = scope.launch {
             delay(60_000)
             while (isActive) {
                 runCatching { tick() }.onFailure { LogUtil.e("ScWatchdog", "tick: ${it.message}", it) }
-                delay(60_000)
+                val ctx = AngApplication.application
+                delay(tickEvery(isCheapNet(ctx), isPowerSave(ctx)))
             }
         }
     }
@@ -148,8 +158,10 @@ class ScWatchdog(private val reload: () -> Boolean) {
 
     private suspend fun tick(extra: Boolean = false) {
         val ctx = AngApplication.application
-        if (!extra) tickN++
-        if (!extra && tickN % 3 == 0) {
+        val now = System.currentTimeMillis()
+        // Статус ключа — раз в 3 минуты, как бы часто ни тикали.
+        if (!extra && now - lastAccount >= ACCOUNT_EVERY_MS) {
+            lastAccount = now
             if (runCatching { checkAccount(ctx) }.getOrDefault(false)) {
                 LogUtil.i("ScWatchdog", "ключ обновлён — перезапускаю ядро")
                 reload()
@@ -163,13 +175,14 @@ class ScWatchdog(private val reload: () -> Boolean) {
         val sel = MmkvManager.getSelectServer() ?: return
         val alive = measure(ctx, sel) > 0
         if (alive) {
-            // 204 есть — раз в 5 минут (или после смены сети) проверяем, что идёт именно объём
-            val wantBulk = forceBulk || (!extra && tickN % 5 == 0)
+            // 204 есть — по расписанию сети (или после смены сети) проверяем, что идёт именно объём
+            val wantBulk = forceBulk || (!extra && now - lastBulk >= bulkEvery(isCheapNet(ctx), isPowerSave(ctx)))
             if (!wantBulk) return
             forceBulk = false
             val keyBefore = ScNodeMemory.currentKey(ctx)
             if (bulkOk()) {
                 bulkFails = 0
+                lastBulk = now
                 // трафик реально прошёл: запоминаем сервер для этой сети (если сеть за время проверки не сменилась)
                 if (keyBefore != null && ScNodeMemory.currentKey(ctx) == keyBefore)
                     ScNodeMemory.remember(keyBefore, sel, MmkvManager.decodeServerConfig(sel)?.remarks)
@@ -201,7 +214,32 @@ class ScWatchdog(private val reload: () -> Boolean) {
         reload()
     }
 
+    /** Сеть, за трафик в которой обычно не платят по счётчику: Wi-Fi/Ethernet. Мобильная — лимитная. */
+    private fun isCheapNet(ctx: Context): Boolean =
+        ctx.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false
+
+    private fun isPowerSave(ctx: Context): Boolean =
+        ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+
     companion object {
+        /** Статус ключа на сервере — раз в 3 минуты. */
+        internal const val ACCOUNT_EVERY_MS = 180_000L
+
+        /** Как часто просыпаться сторожу: Wi-Fi — раз в минуту; мобильная сеть и экономия заряда — реже. */
+        internal fun tickEvery(cheapNet: Boolean, powerSave: Boolean): Long = when {
+            cheapNet && powerSave -> 120_000L
+            cheapNet -> 60_000L
+            powerSave -> 300_000L
+            else -> 180_000L
+        }
+
+        /** Как часто гонять ~128 КБ через туннель: на платном трафике и в экономии заряда — реже. */
+        internal fun bulkEvery(cheapNet: Boolean, powerSave: Boolean): Long = when {
+            powerSave -> 1_800_000L
+            cheapNet -> 300_000L
+            else -> 900_000L
+        }
+
         /**
          * 1.5.0: контрольный запрос через запущенное ядро (локальный SOCKS-вход; само приложение из VPN исключено, поэтому
          * обычный запрос туннель не проверит). Повторяем до [timeoutMs]; true — ответ получен, трафик действительно идёт.

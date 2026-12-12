@@ -53,7 +53,6 @@ import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreNativeManager
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.dto.entities.SubscriptionCache
-import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
@@ -63,7 +62,6 @@ import com.v2ray.ang.handler.ScWatchdog
 import com.v2ray.ang.handler.ScTelemetry
 import com.v2ray.ang.handler.ScTelemetryGate
 import com.v2ray.ang.handler.SettingsManager
-import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.ui.main.MainActivity
 import com.v2ray.ang.util.LogUtil
@@ -592,63 +590,11 @@ class ScActivity : ComponentActivity() {
     private fun ourSub(): SubscriptionCache? =
         MmkvManager.decodeSubscriptions().firstOrNull { it.subscription.remarks == SUB_NAME && ScLock.isOurSub(it) }
 
-    private fun applySub(url: String): JSONObject {
-        val out = JSONObject().put("type", "sub")
-        if (!ScLock.isAllowedSubUrl(url)) return out.put("ok", false).put("error", ScLock.DENIED_KEY)
-        val existing = ourSub()
-        val item = existing?.subscription?.copy() ?: SubscriptionItem()
-        item.remarks = SUB_NAME
-        item.url = url
-        item.enabled = true
-        item.autoUpdate = true
-        item.updateInterval = 60
-        item.filter = null
-        item.requestHeaders = JSONObject()
-            .put("x-hwid", devId())
-            .put("x-device-os", "Android")
-            .put("x-ver-os", Build.VERSION.RELEASE ?: "")
-            .put("x-device-model", Build.MODEL ?: "")
-            .toString()
-        MmkvManager.encodeSubscription(existing?.guid ?: "", item)
-        val sub = ourSub() ?: return out.put("ok", false).put("error", "Не удалось сохранить подписку")
-        val res = AngConfigManager.updateConfigViaSub(sub)
-        if (res.successCount == 0) {
-            existing?.let { MmkvManager.encodeSubscription(it.guid, it.subscription) }
-            return out.put("ok", false).put("error", "Не удалось обновить список серверов")
-        }
-        runCatching { SubscriptionUpdater.syncOne(applicationContext, sub.guid) }
-        val list = MmkvManager.decodeServerList(sub.guid)
-        val sel = MmkvManager.getSelectServer()
-        if (list.isNotEmpty() && (sel == null || !list.contains(sel))) MmkvManager.setSelectServer(list.first())
-        return out.put("ok", list.isNotEmpty()).put("count", list.size).put("updated", res.successCount)
-            .put("error", if (list.isEmpty()) "Сервер не выдал список. Проверь интернет или лимит устройств" else "")
-    }
-
     /**
-     * unified_v1: та же подписка с резервом — основной адрес слоя подписок, затем relay (и наоборот).
-     * Пустой список или одна заглушка 127.0.0.1 («ключ не принят») — пробуем следующий адрес.
+     * Подписка с резервом — одна реализация в [ScVpn]: основной адрес слоя подписок, затем relay (и наоборот),
+     * пустой список или одна заглушка 127.0.0.1 («ключ не принят») — пробуем следующий адрес.
      */
-    private fun applySubAny(url: String): JSONObject {
-        var last: JSONObject? = null
-        for (u in ScLock.subCandidates(url)) {
-            val r = runCatching { applySub(u) }.getOrElse {
-                JSONObject().put("type", "sub").put("ok", false).put("error", it.message ?: "Ошибка")
-            }
-            if (r.optBoolean("ok") && !placeholderOnly()) {
-                ScSecureStore.saveKey(this, u)
-                return r
-            }
-            if (r.optBoolean("ok")) r.put("ok", false).put("error", "Сервер не принял ключ — проверь лимит устройств")
-            last = r
-        }
-        return last ?: applySub(url)
-    }
-
-    private fun placeholderOnly(): Boolean {
-        val sub = ourSub() ?: return true
-        val list = MmkvManager.decodeServerList(sub.guid)
-        return list.isNotEmpty() && list.all { MmkvManager.decodeServerConfig(it)?.server == "127.0.0.1" }
-    }
+    private fun applySubAny(url: String): JSONObject = ScVpn.applySubAny(this, devId(), url)
 
     // ───────────── 1.1.0: вход, статус, «Северное Сияние (Авто)» ─────────────
 
@@ -860,7 +806,7 @@ class ScActivity : ComponentActivity() {
         val sub = ourSub() ?: return
         if (System.currentTimeMillis() - sub.subscription.lastUpdated < 10 * 60_000L) return
         AngConfigManager.updateConfigViaSub(sub)
-        if (placeholderOnly()) {
+        if (ScVpn.placeholderOnly()) {
             val k = ScSecureStore.key(this)
             if (k.isNotEmpty() && ScLock.isAllowedSubUrl(k)) applySubAny(k)
         }
