@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -28,6 +29,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
@@ -1272,16 +1274,74 @@ class ScActivity : ComponentActivity() {
 
     private fun updHandle(effect: ScUpdateEffect) {
         when (effect) {
-            is ScUpdateEffect.Install -> runCatching {
-                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.scupdate", effect.file)
-                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            }.onFailure { updVm.installerFailed() }
-            ScUpdateEffect.OpenInstallSettings -> runCatching {
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-            }.onFailure { updVm.installerFailed() }
+            is ScUpdateEffect.Install -> openInstaller(effect.file)
+            ScUpdateEffect.OpenInstallSettings -> openInstallPermission()
             is ScUpdateEffect.OpenBrowser -> runCatching {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(effect.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+
+    /**
+     * Кто откроет установщик для нашего URI. С API 33 у queryIntentActivities две перегрузки (ResolveInfoFlags и
+     * устаревшая Int), и в одном выражении вывод типа не сходится: компилятор бракует обе (NONE_APPLICABLE).
+     * Поэтому разводим по версии. Ветка else нужна OEM-установщикам Android 9–12, где флагового варианта нет;
+     * удалить её и подавление вместе с повышением minSdk до 33.
+     */
+    @Suppress("DEPRECATION")
+    private fun installerActivities(intent: Intent): List<ResolveInfo> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+            )
+        } else {
+            packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+
+    /**
+     * Открывает штатный установщик Android. Флаги и ClipData передают ему право читать наш FileProvider-URI;
+     * явный grantUriPermission нужен OEM-установщикам, которые игнорируют флаг неявного интента.
+     * Любая ошибка видна пользователю и в журнале, а не тонет в пустом runCatching.
+     */
+    private fun openInstaller(file: java.io.File) {
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.scupdate", file)
+            // По шагам, без цепочки вызовов: результат сеттеров не нужен, а цепочка сбивала вывод типа
+            // (переменная получала Unit вместо Intent). На поведение это не влияет.
+            val intent = Intent(Intent.ACTION_VIEW)
+            intent.setDataAndType(uri, "application/vnd.android.package-archive")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.setClipData(ClipData.newRawUri("update", uri))
+            runCatching<Unit> {
+                // обычный for, а не forEach: inline-лямбда внутри runCatching заставляет компилятор выводить её
+                // параметр из типа платформенного списка и снова даёт NONE_APPLICABLE на queryIntentActivities
+                for (info in installerActivities(intent)) {
+                    grantUriPermission(info.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }.onFailure { LogUtil.e(AppConfig.TAG, "update: не удалось выдать URI установщику", it) }
+            startActivity(intent)
+            LogUtil.i(AppConfig.TAG, "update: открыт системный установщик ${file.name}")
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "update: не удалось открыть установщик", e)
+            Toast.makeText(this, R.string.sc_upd_err_installer, Toast.LENGTH_LONG).show()
+            updVm.installerFailed()
+        }
+    }
+
+    /** Экран «Установка неизвестных приложений»; если его нет — сведения о приложении, иначе честная ошибка. */
+    private fun openInstallPermission() {
+        val app = Uri.parse("package:$packageName")
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "update: нет экрана разрешения установки", e)
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e2: Exception) {
+                LogUtil.e(AppConfig.TAG, "update: не удалось открыть настройки приложения", e2)
+                Toast.makeText(this, R.string.sc_upd_err_installer, Toast.LENGTH_LONG).show()
+                updVm.installerFailed()
             }
         }
     }

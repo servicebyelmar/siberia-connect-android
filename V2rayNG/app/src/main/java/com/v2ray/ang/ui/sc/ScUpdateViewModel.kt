@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.handler.ScUpdater
+import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,6 +51,7 @@ interface ScUpdateBackend {
     fun verify(file: File, meta: ScUpdater.Meta): String?
     fun canInstall(): Boolean
     fun cleanup()
+    fun cleanupInstalled()
     fun discard(file: File)
 }
 
@@ -108,6 +110,8 @@ class ScUpdateViewModel internal constructor(
         lastTryAt = clock()
         job = viewModelScope.launch(io) {
             if (showChecking) _state.value = ScUpdateUiState(UpdatePhase.Checking)
+            // сначала убираем пакет, который уже установлен, — даже если сеть недоступна
+            backend.cleanupInstalled()
             val meta = backend.fetch(budgetMs)
             if (meta == null) { hide(); return@launch }
             lastOkAt = clock()
@@ -122,7 +126,12 @@ class ScUpdateViewModel internal constructor(
                 is ScUpdater.Download.Cancelled -> hide()
                 is ScUpdater.Download.Failed -> fail(meta.versionCode, if (r.reason == ScUpdater.Reason.NETWORK) UpdateError.Network else UpdateError.Corrupt)
                 is ScUpdater.Download.Ok -> {
-                    val why = backend.verify(r.file, meta)
+                    // «Позже» мог нажаться, пока шла блокирующая загрузка: после отмены установщик не открываем
+                    if (!isActive || _state.value.phase != UpdatePhase.Downloading) return@launch
+                    // проверка пакета не должна оставить экран на «100%»: любая ошибка — сообщение, а не зависание
+                    val why = runCatching { backend.verify(r.file, meta) }
+                        .onFailure { runCatching { LogUtil.e("ScUpdater", "проверка пакета: ${it.javaClass.simpleName}", it) } }
+                        .getOrElse { "проверка пакета не удалась: ${it.javaClass.simpleName}" }
                     if (why != null) {
                         backend.discard(r.file)
                         fail(meta.versionCode, UpdateError.Rejected)
@@ -235,6 +244,7 @@ class ScUpdateViewModel internal constructor(
         override fun canInstall() =
             android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || app.packageManager.canRequestPackageInstalls()
         override fun cleanup() { runCatching { dir.deleteRecursively(); File(app.cacheDir, "upd").deleteRecursively() } }
+        override fun cleanupInstalled() = ScUpdater.cleanupInstalled(dir, installedCode)
         override fun discard(file: File) { runCatching { file.delete() } }
     }
 

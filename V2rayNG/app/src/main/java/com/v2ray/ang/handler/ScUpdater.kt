@@ -160,8 +160,12 @@ object ScUpdater {
         pauseMs: Long,
     ): Download {
         dir.mkdirs()
+        // 1.5.3: проверенный пакет из прошлой попытки не качаем заново: установщик мог быть закрыт пользователем,
+        // а повторная загрузка 70+ МБ на мобильном интернете часто и выглядит как «зависло на 100%».
         val f = File(dir, meta.file)
         if (f.exists() && (meta.size <= 0 || f.length() == meta.size) && runCatching { sha256Of(f) }.getOrNull() == meta.sha256) {
+            Log.i(TAG, "пакет уже скачан и проверен: ${f.name}")
+            writeMarker(dir, meta)
             onProgress(100)
             return Download.Ok(f)
         }
@@ -197,10 +201,32 @@ object ScUpdater {
                 f.delete()
                 if (!part.renameTo(f)) { resetPart(part, tag, meta); reason = Reason.NETWORK; break }
                 tag.delete()
+                writeMarker(dir, meta)
                 return Download.Ok(f)
             }
         }
         return Download.Failed(reason)
+    }
+
+    /**
+     * 1.5.3: запоминает версию скачанного пакета рядом с ним. По этой отметке [cleanupInstalled] удаляет кэш
+     * на следующем запуске, уже без обращения к сети.
+     */
+    private fun writeMarker(dir: File, meta: Meta) {
+        runCatching { File(dir, DOWNLOADED_MARKER).writeText(meta.versionCode.toString()) }
+            .onFailure { Log.w(TAG, "не удалось запомнить версию пакета: ${it.javaClass.simpleName}") }
+    }
+
+    /**
+     * 1.5.3: убирает скачанный пакет, когда его версия уже установлена. Проверка идёт при запуске до сети:
+     * после успешного обновления 70+ МБ не остаются в кэше навсегда, даже если канал недоступен.
+     * Если установленная версия старше отметки, пакет нужен для установки и не трогается.
+     */
+    fun cleanupInstalled(dir: File, installedCode: Int) {
+        val downloaded = runCatching { File(dir, DOWNLOADED_MARKER).readText().trim().toInt() }.getOrNull() ?: return
+        if (downloaded > installedCode) return
+        Log.i(TAG, "пакет $downloaded уже установлен: удаляю кэш обновлений")
+        runCatching { dir.deleteRecursively() }
     }
 
     private enum class Step { DONE, CANCELLED, BAD_SIZE, HTTP_ERROR }
@@ -246,6 +272,9 @@ object ScUpdater {
                             if (p != last) { last = p; onProgress(p) }
                         }
                     }
+                    // файл должен быть полностью записан на диск и закрыт ДО проверки и запуска установщика
+                    out.flush()
+                    out.fd.sync()
                 }
             }
             return Step.DONE
@@ -377,6 +406,7 @@ object ScUpdater {
     private fun le64(b: ByteArray, o: Int): Long = le32(b, o) or (le32(b, o + 4) shl 32)
 
     private const val TAG = "ScUpdater"
+    internal const val DOWNLOADED_MARKER = "dl.version"
     private const val ATTEMPTS_PER_HOST = 3
     private const val RETRY_PAUSE_MS = 2_500L
     private const val PER_HOST_MS = 4_000L

@@ -267,6 +267,21 @@ class ScUpdaterTest {
     }
 
     @Test
+    fun download_marksVersion_andCleanupKeepsPackageUntilInstalled() {
+        val s = server { Triple(200, body, null) }
+        val m = ScUpdater.parseMeta(metaJson())!!
+        assertTrue(ScUpdater.download(m, dir, listOf(s)) is ScUpdater.Download.Ok)
+        assertEquals("797", File(dir, ScUpdater.DOWNLOADED_MARKER).readText())
+        // установлена 796 — пакет ещё нужен
+        ScUpdater.cleanupInstalled(dir, 796)
+        assertTrue(File(dir, m.file).exists())
+        // установлена 797 — пакет больше не нужен
+        ScUpdater.cleanupInstalled(dir, 797)
+        assertFalse(File(dir, m.file).exists())
+        assertFalse(File(dir, ScUpdater.DOWNLOADED_MARKER).exists())
+    }
+
+    @Test
     fun parse_minAndArm64_andPickForDevice() {
         val j = """{"version":"1.7.2","versionCode":4000807,"size":75000000,"sha256":"$sha","file":"SiberiaConnect-1.7.2.apk","min":4000807,
             "arm64":{"file":"SiberiaConnect-1.7.2-arm64.apk","size":36000000,"sha256":"${"c".repeat(64)}"}}"""

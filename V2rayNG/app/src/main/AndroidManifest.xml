@@ -43,6 +43,15 @@
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Системный установщик пакета: нужен для явной выдачи нашему FileProvider-URI права чтения (Android 11+ скрывает
+         сторонние активити без <queries>). Удалить, когда установку переведём на PackageInstaller.Session. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+
     <application
         android:name=".AngApplication"
         android:allowBackup="true"

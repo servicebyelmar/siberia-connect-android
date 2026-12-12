@@ -39,9 +39,11 @@ class ScUpdateViewModelTest {
         var downloadResult: ScUpdater.Download = ScUpdater.Download.Ok(File("SiberiaConnect-1.5.0.apk"))
         var onDownload: () -> Unit = {}
         var verifyResult: String? = null
+        var verifyError: RuntimeException? = null
         var canInstall = true
         var discarded = 0
         var cleaned = 0
+        var staleCleaned = 0
         override fun fetch(budgetMs: Long): ScUpdater.Meta? { fetchCalls++; return meta }
         override fun download(meta: ScUpdater.Meta, onProgress: (Int) -> Unit, cancelled: () -> Boolean): ScUpdater.Download {
             downloadCalls++
@@ -49,9 +51,10 @@ class ScUpdateViewModelTest {
             onDownload()
             return if (cancelled()) ScUpdater.Download.Cancelled else downloadResult
         }
-        override fun verify(file: File, meta: ScUpdater.Meta) = verifyResult
+        override fun verify(file: File, meta: ScUpdater.Meta) = verifyError?.let { throw it } ?: verifyResult
         override fun canInstall() = canInstall
         override fun cleanup() { cleaned++ }
+        override fun cleanupInstalled() { staleCleaned++ }
         override fun discard(file: File) { discarded++ }
     }
 
@@ -96,6 +99,16 @@ class ScUpdateViewModelTest {
         assertEquals(UpdatePhase.Hidden, v.state.value.phase)
         assertEquals(0, fake.downloadCalls)
         assertEquals(1, fake.cleaned)
+    }
+
+    @Test
+    fun offlineStart_cleansPackageThatIsAlreadyInstalled() {
+        fake.meta = null
+        val v = vm()
+        v.gate(); idle()
+        // очистка не зависит от доступности канала: после успешного обновления кэш убирается и офлайн
+        assertEquals(1, fake.staleCleaned)
+        assertEquals(UpdatePhase.Hidden, v.state.value.phase)
     }
 
     @Test
@@ -155,6 +168,18 @@ class ScUpdateViewModelTest {
         now += 31 * 60_000L
         v.check(); idle()
         assertEquals(1, fake.downloadCalls)
+    }
+
+    @Test
+    fun verifyCrash_showsRejectedInsteadOfHangingAt100() {
+        fake.verifyError = IllegalStateException("boom")
+        val v = vm()
+        v.gate(); idle()
+        // исключение проверки пакета не оставляет экран на «100%» без установщика
+        assertEquals(UpdatePhase.Failed, v.state.value.phase)
+        assertEquals(UpdateError.Rejected, v.state.value.error)
+        assertEquals(1, fake.discarded)
+        assertTrue(effects.isEmpty())
     }
 
     @Test
