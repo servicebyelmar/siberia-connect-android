@@ -2,6 +2,7 @@
 import ast
 import base64
 import io
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess as sp
@@ -13,7 +14,7 @@ import xml.etree.ElementTree as ET
 from guard import validate_net, verify, PORTS, PROBE, PKG
 from inspect_apks import package_policy
 from fixture import State, Endpoint, DEST
-from flow import positive, observation, DIALOG
+from flow import positive, observation, DIALOG, install_pair
 from stage import make_tls, OVERLAY, NETWORK, ICE
 from guard import guest, AVD
 
@@ -170,6 +171,86 @@ echo sc-mobile-isolated
         self.assertIn("result.getSignerCertificates().size() == 1",checker)
         self.assertIn("MessageDigest.isEqual(actual.getEncoded(), expected)",checker)
         self.assertIn("!MessageDigest.isEqual(mobile, observer)",checker)
+
+    def install_scenario(self, fault=""):
+        with tempfile.TemporaryDirectory() as raw:
+            root=Path(raw)
+            payload={"mobile.apk":b"mobile-qa-bytes","probe.apk":b"observer-qa-bytes"}
+            sums={app:hashlib.sha256(data).hexdigest() for app,data in payload.items()}
+            for app,data in payload.items():
+                (root/app).write_bytes(data)
+            checksums=[sums[app]+"  "+app for app in payload]
+            if fault=="swapped filenames":
+                checksums.reverse()
+            if fault=="missing checksum":
+                checksums.pop()
+            (root/"checked-apks.sha256").write_text("\n".join(checksums)+"\n")
+            if fault=="post-check tamper":
+                (root/"mobile.apk").write_bytes(b"other")
+            packages={PKG:"mobile.apk",PROBE:"probe.apk"}
+            paths={p:"/data/app/~~"+"a"*22+"==/"+p+"-"+"B_"*11+"==/base.apk" for p in packages}
+            installed=[]
+            def fake(*args,timeout=25):
+                if args==("shell","pm","list","packages","-u","--user","0"):
+                    return {"old":"package:android\npackage:"+PKG,"old probe":"package:android\npackage:"+PROBE,
+                            "unavailable inventory":""}.get(fault,"package:android")
+                if args[:5]==("install","--no-incremental","-t","--user","0"):
+                    self.assertEqual(len(args),6)
+                    self.assertEqual(Path(args[-1]),root/list(payload)[len(installed)])
+                    if fault=="nonzero":
+                        raise sp.CalledProcessError(1,args)
+                    installed.append(Path(args[-1]).name)
+                    return {"incremental":"Performing Incremental Install\nSuccess\nInstall command complete in 64 ms",
+                            "ambiguous":"Failure\nSuccess","empty":"","duplicate":"Success\nSuccess",
+                            "failure":"Failure [INSTALL_FAILED]","spoof":"NotSuccess"}.get(fault,"Performing Streamed Install\nSuccess")
+                if args[:6]==("shell","pm","list","packages","-U","--user"):
+                    self.assertEqual(args[6],"0")
+                    package=args[7]
+                    uid=10100 if package==PKG or fault=="shared UID" else 10101
+                    line=f"package:{package} uid:{uid}"
+                    return {"missing app":"","other app":"package:other uid:10100","wrong user":line.replace("uid:","uid:1"),
+                            "privileged UID":"package:"+package+" uid:0","duplicate app":line+"\n"+line}.get(fault,line)
+                if args[:5]==("shell","pm","path","--user","0"):
+                    path=paths[args[5]]
+                    line="package:"+path
+                    return {"other path":"package:/data/local/tmp/base.apk","wrong app path":"package:"+paths[PROBE],
+                            "unexpected split":line+"\n"+line,"missing path":"","malformed path":line+" suffix"}.get(fault,line)
+                if args[:2]==("shell","sha256sum"):
+                    package=next(p for p in packages if paths[p]==args[2])
+                    self.assertIn(packages[package],installed)
+                    return {"wrong hash":"0"*64+"  "+args[2],"hash wrong path":sums[packages[package]]+"  /tmp/x",
+                            "no hash":"", "crossed hash":sums["probe.apk"]+"  "+args[2]}.get(fault,sums[packages[package]]+"  "+args[2])
+                raise AssertionError("Unexpected call")
+            with patch("flow.guest") as guard,patch("flow.verify") as net,patch("flow.adb",side_effect=fake),patch("builtins.print"):
+                install_pair(root)
+                self.assertEqual([x.args for x in guard.call_args_list],[(True,),(False,)])
+                self.assertEqual([x.args for x in net.call_args_list],[(True,),(True,)])
+                self.assertEqual(installed,list(payload))
+
+    def test_exact_package_path_sha_and_two_uids(self):
+        self.install_scenario()
+        host=Path("host.sh").read_text()
+        self.assertLess(host.index("inspect_apks.py"),host.index("sha256sum mobile.apk probe.apk"))
+        self.assertLess(host.index("sha256sum mobile.apk probe.apk"),host.index("unshare --net"))
+        self.assertNotIn('"pull"',Path("flow.py").read_text())
+
+    def test_install_transport_and_preexisting_apps_rejected(self):
+        with self.assertRaises(sp.CalledProcessError):
+            self.install_scenario("nonzero")
+        for fault in ("old","old probe","unavailable inventory","incremental","ambiguous","empty","duplicate","failure","spoof"):
+            with self.subTest(fault=fault),self.assertRaises(RuntimeError):
+                self.install_scenario(fault)
+
+    def test_missing_ambiguous_and_wrong_uid_paths_rejected(self):
+        for fault in ("missing app","other app","wrong user","privileged UID","duplicate app","shared UID",
+                      "other path","wrong app path","unexpected split","missing path","malformed path"):
+            with self.subTest(fault=fault),self.assertRaises(RuntimeError):
+                self.install_scenario(fault)
+
+    def test_staged_and_device_hash_mismatch_rejected(self):
+        for fault in ("swapped filenames","missing checksum","post-check tamper","wrong hash","hash wrong path","no hash","crossed hash"):
+            with self.subTest(fault=fault),self.assertRaises(RuntimeError):
+                self.install_scenario(fault)
 
     def test_namespace_success(self):
         validate_net(**sample())

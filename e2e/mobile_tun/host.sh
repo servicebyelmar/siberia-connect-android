@@ -61,6 +61,7 @@ for name in mobile probe; do
         --out "$name.apk" "$name-aligned.apk"
 done
 python3 -B "$qa/inspect_apks.py" "$folder"
+sha256sum mobile.apk probe.apk > checked-apks.sha256
 sudo -n chgrp "$(id -gn)" /dev/kvm
 sudo -n chmod 0660 /dev/kvm
 # No network changes to the host. Only loopback is raised in this private, otherwise empty namespace.

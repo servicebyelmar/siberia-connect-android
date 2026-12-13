@@ -1,4 +1,5 @@
 """Disposable stock AVD with ordinary Android UI consent and synthetic local accounts only."""
+import hashlib
 import re
 from secrets import token_hex
 import sys
@@ -142,14 +143,56 @@ def select_node(country):
     find("Выбор сервера.*"+country)
 
 
+def installed_app(package, expected_digest):
+    # AOSP API 34: one new normal UID under user 0 and exactly one unsplit package.
+    require(package in (PKG, PROBE), "unexpected QA identifier")
+    listing=adb("shell","pm","list","packages","-U","--user","0",package)
+    record=re.fullmatch(r"package:"+re.escape(package)+r" uid:(1[0-9]{4})",listing)
+    require(record is not None, "missing, ambiguous or non-user-0 QA app")
+    # Validate the entire Package Manager output before passing any file name back to adb.
+    android_id=r"[A-Za-z0-9_-]{22}=="
+    path_re=r"package:(/data/app/~~"+android_id+"/"+re.escape(package)+"-"+android_id+r"/base\.apk)"
+    match=re.fullmatch(path_re,adb("shell","pm","path","--user","0",package))
+    require(match is not None, "unexpected QA base.apk location or split")
+    path=match[1]
+    measured=adb("shell","sha256sum",path,timeout=60)
+    require(re.fullmatch(re.escape(expected_digest)+r"[ \t]+"+re.escape(path),measured),
+            "installed QA bytes differ from the checked signed APK")
+    return int(record[1])
+
+
+def install_pair(folder):
+    guest(True)
+    # Include retained and uninstalled entries. Do not repair, replace, grant or reuse a previous app.
+    inventory=adb("shell","pm","list","packages","-u","--user","0").splitlines()
+    require("package:android" in inventory and not any(
+        p.startswith(("package:com.siberiaconnect.vpn","package:"+PROBE)) for p in inventory),
+        "require clean disposable user 0")
+    manifest=(folder/"checked-apks.sha256").read_text().splitlines()
+    require(len(manifest)==2,"missing trusted APK checksums")
+    uids=set()
+    for (app,package),line in zip((("mobile.apk",PKG),("probe.apk",PROBE)),manifest):
+        verify(True)
+        digest=re.fullmatch(r"([a-f0-9]{64})  "+re.escape(app),line)
+        require(digest is not None,"wrong QA filename or checksum")
+        with (folder/app).open("rb") as source:
+            require(hashlib.file_digest(source,"sha256").hexdigest()==digest[1],"staged APK changed after preflight")
+        # adb() uses check_output, so a nonzero process status always aborts. No incremental or replace.
+        result=adb("install","--no-incremental","-t","--user","0",str(folder/app),timeout=120)
+        require(result.splitlines() in (["Performing Streamed Install","Success"],["Success"]),
+                "missing unambiguous non-incremental install result for "+app)
+        uid=installed_app(package,digest[1])
+        require(uid not in uids,"shared QA UID")
+        uids.add(uid)
+        print("PASS "+app+": exact fresh user-0 identity, base path and signed APK SHA-256.",flush=True)
+    guest(False)
+    print("PASS two fresh, separate QA UIDs with identical bytes to the preverified packages.",flush=True)
+
+
 def run(folder):
     verify()
     with serve(folder/"tls") as state:
-        guest(True)
-        for app in ("mobile.apk","probe.apk"):
-            result=adb("install","-t",str(folder/app),timeout=120)
-            require(result.endswith("Success"),"QA install failed")
-        guest(False)
+        install_pair(folder)
         adb("shell","am","start","-W","-n",PKG+"/com.v2ray.ang.ui.sc.ScActivity")
         ready()
         require(state.counts[("sub","active")]>0,"fixture profile not loaded")
