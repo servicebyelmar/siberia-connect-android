@@ -156,6 +156,21 @@ echo sc-mobile-isolated
         self.assertNotIn("-x lint",host)
         self.assertNotIn("abortOnError",staging)
 
+    def test_signature_gate_is_binary_and_separate_from_the_probe(self):
+        inspection=Path("inspect_apks.py").read_text()
+        host=Path("host.sh").read_text()
+        checker=Path("CertProof.java").read_text()
+        self.assertNotIn("--print-certs",inspection)
+        self.assertIn('sp.run(["java","-cp",cp,"CertProof",str(folder)],check=True)',inspection)
+        self.assertIn('sp.run([sdk/"apksigner","verify",apk],check=True',inspection)
+        self.assertIn('2defad215d7ff52968a409cde528cdaef7918b115e276b8e3378ca7a178e4180',host)
+        self.assertIn('-d cert-classes "$qa/CertProof.java"',host)
+        self.assertNotIn("cert-classes",next(row for row in host.splitlines() if "/d8" in row))
+        self.assertIn("result.isVerified()",checker)
+        self.assertIn("result.getSignerCertificates().size() == 1",checker)
+        self.assertIn("MessageDigest.isEqual(actual.getEncoded(), expected)",checker)
+        self.assertIn("!MessageDigest.isEqual(mobile, observer)",checker)
+
     def test_namespace_success(self):
         validate_net(**sample())
 

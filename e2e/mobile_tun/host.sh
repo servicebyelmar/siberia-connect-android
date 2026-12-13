@@ -38,7 +38,9 @@ shopt -s globstar nullglob
 apks=(V2rayNG/app/build/outputs/apk/**/debug/SiberiaConnect_*_x86_64.apk)
 [[ "${#apks[@]}" -eq 1 ]]
 cp "${apks[0]}" mobile-input.apk
-mkdir classes observer
+echo "2defad215d7ff52968a409cde528cdaef7918b115e276b8e3378ca7a178e4180  $sdk/lib/apksigner.jar" | sha256sum --check
+mkdir classes observer cert-classes
+javac -proc:none --release 8 -cp "$sdk/lib/apksigner.jar" -d cert-classes "$qa/CertProof.java"
 javac --release 8 -cp "$jar" -d classes "$qa/Probe.java"
 "$sdk/d8" --min-api 34 --lib "$jar" --output observer classes/org/example/scqatun/observer/Probe.class
 "$sdk/aapt2" link -I "$jar" --manifest "$qa/AndroidManifest.xml" -o probe-input.apk

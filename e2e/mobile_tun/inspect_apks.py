@@ -31,16 +31,15 @@ def package_policy(xml, package):
 
 
 def inspect_apks(folder):
-    fingerprints=[]
+    sdk=Path(os.environ["ANDROID_HOME"])/"build-tools/37.0.0"
+    cp=os.pathsep.join((str(folder/"cert-classes"),str(sdk/"lib/apksigner.jar")))
+    sp.run(["java","-cp",cp,"CertProof",str(folder)],check=True)
     for name,pkg in (("mobile",PKG),("probe",PROBE)):
         apk=folder/(name+".apk")
         manifest=sp.check_output(["apkanalyzer","manifest","print",str(apk)])
         package_policy(manifest,pkg)
-        cert=sp.check_output([os.environ["ANDROID_HOME"]+"/build-tools/37.0.0/apksigner","verify","--print-certs",str(apk)],text=True)
-        digests=re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$",cert,re.MULTILINE)
-        expected=hashlib.sha256((folder/(name+".der")).read_bytes()).hexdigest()
-        require(digests==[expected],"unexpected signing certificate")
-        fingerprints.append(expected)
+        # CLI verification must also succeed. Never parse human-readable signer text.
+        sp.run([sdk/"apksigner","verify",apk],check=True,stdout=sp.DEVNULL)
         with zipfile.ZipFile(apk) as z:
             code=b"".join(z.read(f) for f in z.namelist() if re.fullmatch("classes[0-9]*[.]dex",f))
             require(b"203.0.113.42" in code, "missing fixed QA target")
@@ -52,7 +51,6 @@ def inspect_apks(folder):
                 require(z.read("res/raw/qa_ca.pem")== (folder/"tls/ca.pem").read_bytes(),"test CA mismatch")
                 for lib in ("libhev-socks5-tunnel.so","libhevsockstun.so","libcamo.so"):
                     require(z.getinfo("lib/x86_64/"+lib).file_size>0,"missing native input")
-    require(len(set(fingerprints))==2,"shared signing identity")
     print("PASS two test-only QA packages, distinct ephemeral signers and fixed endpoints.")
 
 
