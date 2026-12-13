@@ -4,6 +4,7 @@ import android.content.Context
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.ui.sc.ScAccount
 import com.v2ray.ang.ui.sc.ScActivity
+import com.v2ray.ang.ui.sc.ScEndpoints
 import com.v2ray.ang.ui.sc.ScSecureStore
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +141,7 @@ object ScTelemetry {
 
     /** Поставить отчёт в очередь; фильтры и сеть — в фоне. delayMs — если стоит подождать, пока сеть успокоится. */
     fun report(ctx: Context, reason: String, location: String = "", delayMs: Long = 0L) {
+        if (ScEndpoints.isTest) return // Никаких внешних проверок, чтения токена или отправки отчётов со стенда.
         val app = ctx.applicationContext
         synchronized(lock) { if (!inFlight.add(reason)) return }
         scope.launch {

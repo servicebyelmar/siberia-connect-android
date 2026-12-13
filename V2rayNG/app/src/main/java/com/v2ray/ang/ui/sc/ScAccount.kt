@@ -67,6 +67,7 @@ class ScAccount(private val prefs: SharedPreferences, private val did: () -> Str
     private fun post(path: String, body: JSONObject, auth: String? = null): Pair<Int, JSONObject?> {
         return try {
             val c = URL(BASE + path).openConnection() as HttpURLConnection
+            if (ScEndpoints.isTest) c.instanceFollowRedirects = false
             c.requestMethod = "POST"
             c.connectTimeout = 6000
             c.readTimeout = 8000

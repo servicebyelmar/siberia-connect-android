@@ -61,6 +61,7 @@ object ScSvoiProbe {
     /** Внешний адрес, который видит контрольный адрес сервиса. proxy == null — в обход туннеля (приложение не идёт через свой VPN). */
     fun egress(url: String, proxy: Proxy?): String? = try {
         val c = (if (proxy == null) URL(url).openConnection() else URL(url).openConnection(proxy)) as HttpURLConnection
+        if (ScEndpoints.isTest) c.instanceFollowRedirects = false
         c.connectTimeout = 6000; c.readTimeout = 6000; c.setRequestProperty("Cache-Control", "no-cache")
         try {
             if (c.responseCode == 200) JSONObject(c.inputStream.bufferedReader().readText()).optString("ip").takeIf { it.isNotBlank() } else null

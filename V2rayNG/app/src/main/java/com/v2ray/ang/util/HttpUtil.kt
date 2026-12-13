@@ -4,6 +4,7 @@ import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.dto.UrlContentRequest
+import com.v2ray.ang.ui.sc.ScEndpoints
 import okhttp3.Credentials
 import okhttp3.Headers
 import okhttp3.OkHttpClient
@@ -186,6 +187,7 @@ object HttpUtil {
             client.newCall(requestBuilder.build()).execute().use { response ->
                 when {
                     response.isRedirect -> {
+                        if (ScEndpoints.isTest) throw IOException("Test subscriptions must not redirect")
                         val location = response.header("Location")
                         if (location.isNullOrEmpty()) {
                             throw IOException("Redirect location not found")

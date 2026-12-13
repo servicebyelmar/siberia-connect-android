@@ -114,6 +114,7 @@ open class ScSvoiApi(private val token: () -> String, private val base: String =
 
     open fun call(op: String, body: JSONObject = JSONObject()): Resp = try {
         val c = URL(base + op).openConnection() as HttpURLConnection
+        if (ScEndpoints.isTest) c.instanceFollowRedirects = false
         c.requestMethod = "POST"; c.connectTimeout = 6000; c.readTimeout = 8000; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("X-App-Token", token())
         c.outputStream.use { it.write(body.toString().toByteArray()) }

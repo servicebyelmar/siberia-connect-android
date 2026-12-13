@@ -5,6 +5,17 @@ plugins {
     id("com.jaredsburrows.license")
 }
 
+// Нельзя случайно собрать релиз или мобильный клиент с адресом тестового сервера.
+val svoiTestBase = providers.gradleProperty("svoiTestBase").orNull
+require(svoiTestBase == null || svoiTestBase == "http://10.0.2.2:8099") {
+    "svoiTestBase must point to the local emulator fixture"
+}
+androidComponents {
+    beforeVariants { variant ->
+        if (svoiTestBase != null && variant.name != "playstoreTvDebug") variant.enable = false
+    }
+}
+
 android {
     namespace = "com.v2ray.ang"
     compileSdk = 37
@@ -20,8 +31,7 @@ android {
         buildConfigField("boolean", "ICE_UI", "false")
         buildConfigField("boolean", "ICE_TEST", "false")
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
-        // Тестовый контур «Свои»: адрес изолированного сервера (-PsvoiTestBase=http://10.0.2.2:8099). В релизных сборках пусто.
-        buildConfigField("String", "SVOI_TEST_BASE", "\"${(project.findProperty("svoiTestBase") as String?).orEmpty()}\"")
+        buildConfigField("String", "SVOI_TEST_BASE", "\"\"")
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
@@ -46,6 +56,12 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            if (svoiTestBase != null) {
+                applicationIdSuffix = ".svoitest"
+                buildConfigField("String", "SVOI_TEST_BASE", "\"$svoiTestBase\"")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

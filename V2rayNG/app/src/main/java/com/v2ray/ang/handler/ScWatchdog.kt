@@ -10,6 +10,7 @@ import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreNativeManager
 import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.ui.sc.ScAccount
+import com.v2ray.ang.ui.sc.ScEndpoints
 import com.v2ray.ang.ui.sc.ScSecureStore
 import com.v2ray.ang.ui.sc.ScVpn
 import com.v2ray.ang.util.LogUtil
@@ -177,7 +178,7 @@ class ScWatchdog(private val reload: () -> Boolean) {
         if (alive) {
             // 204 есть — по расписанию сети (или после смены сети) проверяем, что идёт именно объём
             val wantBulk = forceBulk || (!extra && now - lastBulk >= bulkEvery(isCheapNet(ctx), isPowerSave(ctx)))
-            if (!wantBulk) return
+            if (!wantBulk || ScEndpoints.isTest) return
             forceBulk = false
             val keyBefore = ScNodeMemory.currentKey(ctx)
             if (bulkOk()) {

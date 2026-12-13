@@ -3,7 +3,7 @@
 
 Реальные компоненты: APK (тестовая сборка), эмулятор Android TV, ядро VPN в APK, два узла xray на хосте, серверное ядро «Свои».
 Имитация: Telegram (приёмник сообщений, действия бота и Mini App — теми же HTTP-вызовами), платёжный провайдер, контрольный адрес
-(условный 203.0.113.50:8099, узлы перенаправляют его на тестовый сервер).
+(условный адрес внутри туннеля, оба тестовых узла направляют запрос на локальный сервер).
 Результат: demo_out/RESULT.md + скриншоты, записи экрана, журналы узлов и сервера.
 """
 import json
@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 OUT = "demo_out"
 BASE = "http://127.0.0.1:8099"
-PKG = os.environ.get("SVOI_PKG", "com.siberiaconnect.vpn.tv")
+PKG = "com.siberiaconnect.vpn.tv.svoitest"
 ORG, REL = 100, 200
 NODE_SRC = {"Тайга": "127.0.0.2", "Лёд": "127.0.0.3"}      # исходящий адрес узла (sendThrough) = то, что видит контрольный адрес
 CHECKS = []
@@ -37,10 +37,18 @@ def adb(*a, timeout=60):
     return sh("adb", *a, timeout=timeout).stdout.decode("utf8", "replace")
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise RuntimeError("The local test fixture must not redirect")
+
+
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
 def http(path, body=None, **hdr):
     req = urllib.request.Request(BASE + path, json.dumps(body or {}).encode(), {"Content-Type": "application/json", **hdr})
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with LOCAL.open(req, timeout=10) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         return {"ok": False, "http": e.code, **json.loads(e.read() or b"{}")}
@@ -285,6 +293,13 @@ def main():
 
 
 if __name__ == "__main__":
+    if (os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("SVOI_DISPOSABLE") != "github-hosted"
+            or os.getenv("SVOI_PKG") != PKG or not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", ""))):
+        raise SystemExit("Run e2e/svoi_demo.sh on the isolated CI emulator")
+    for fw in ("iptables", "ip6tables"):
+        for chain, target in (("OUTPUT", "SVOI_TEST"), ("SVOI_TEST", "DROP")):
+            if sh("adb", "shell", fw, "-w", "-C", chain, "-j", target).returncode:
+                raise SystemExit("Missing emulator egress isolation")
     try:
         main()
     except Exception as e:                                   # любая неожиданность попадает в отчёт, артефакты сохраняются

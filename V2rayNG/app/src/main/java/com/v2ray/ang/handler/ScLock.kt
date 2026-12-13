@@ -1,6 +1,7 @@
 package com.v2ray.ang.handler
 
 import com.v2ray.ang.dto.entities.SubscriptionCache
+import com.v2ray.ang.ui.sc.ScEndpoints
 import java.net.URI
 
 /**
@@ -22,6 +23,7 @@ object ScLock {
     /** Для общей подписки сначала читаем сборщик, затем пробуем исходный адрес и резерв. */
     fun subCandidates(url: String?): List<String> {
         if (url.isNullOrBlank()) return emptyList()
+        if (ScEndpoints.isTest) return if (ScEndpoints.isTestSubUrl(url)) listOf(url) else emptyList()
         val u = runCatching { URI(url.trim()) }.getOrNull() ?: return listOf(url)
         val auth = u.rawAuthority ?: return listOf(url)
         val tail = (u.rawPath ?: "") + (u.rawQuery?.let { "?$it" } ?: "")
@@ -46,7 +48,7 @@ object ScLock {
 
     fun isAllowedSubUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        if (com.v2ray.ang.ui.sc.ScEndpoints.isTestSubUrl(url)) return true     // только тестовая сборка «Свои»
+        if (ScEndpoints.isTest) return ScEndpoints.isTestSubUrl(url)
         return runCatching {
             val u = URI(url.trim())
             u.scheme.equals("https", ignoreCase = true) &&

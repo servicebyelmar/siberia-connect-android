@@ -4,7 +4,7 @@ import com.v2ray.ang.BuildConfig
 
 /**
  * Адреса сервиса. В релизных сборках [BuildConfig.SVOI_TEST_BASE] пуст и всё идёт на боевые адреса, как раньше.
- * Тестовая сборка «Свои» (-PsvoiTestBase=http://host:port) целиком работает с изолированным сервером и не обращается к боевому.
+ * «Свои» для эмулятора (-PsvoiTestBase=http://10.0.2.2:8099): отдельный пакет с локальным сервером.
  */
 object ScEndpoints {
     /** Тестовый контур: условный контрольный адрес, который тестовые узлы перенаправляют на тестовый сервер (публичный адрес: у документационных диапазонов правила маршрутизации ядра отправляют трафик напрямую). */
@@ -27,5 +27,5 @@ object ScEndpoints {
         if (isTest) listOf("http://$TEST_TUNNEL_HOST/app/api/v1/svoi/ctl") else directCtl()
 
     /** Тестовая подписка принимается замком только в тестовой сборке и только с адреса тестового сервера. */
-    fun isTestSubUrl(url: String?): Boolean = isTest && !url.isNullOrBlank() && url.trim().startsWith("$testBase/") && !url.contains('@')
+    fun isTestSubUrl(url: String?): Boolean = isTest && url == "$testBase/sub/test"
 }
