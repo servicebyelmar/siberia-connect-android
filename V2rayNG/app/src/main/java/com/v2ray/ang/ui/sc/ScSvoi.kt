@@ -50,6 +50,7 @@ object ScSvoiNet {
     fun outcomeText(o: String?): String = when (o) {
         "restored" -> "Соединение восстановлено"
         "kept_prev" -> "Не удалось переключить, прежнее соединение работает"
+        "closed" -> "Запрос закрыт. Итог не подтверждён."
         else -> "Связь подтвердить не удалось"
     }
 
@@ -247,6 +248,11 @@ class ScSvoiFlow(
             if (!isCurrent(reqId)) return "stale"
             val r = api.call("report", JSONObject().put("id", reqId).put("consent_id", consentId).put("outcome", outcome))
             val result = r.json?.optString("outcome")
+            // Если доступ отозван во время переключения, сервер закрывает запрос без итога.
+            // Именно явные final:true и outcome:null, а не неполный ответ, завершают повтор отчёта.
+            if (r.ok && r.json?.opt("final") == true && r.json.has("outcome") && r.json.isNull("outcome")) {
+                return if (finishIfCurrent(reqId)) "closed" else "stale"
+            }
             if (r.ok && r.json?.optBoolean("final", true) == true && result != null &&
                 result in setOf("restored", "kept_prev", "unknown")) {
                 return if (finishIfCurrent(reqId)) result else "stale"
@@ -261,7 +267,7 @@ class ScSvoiFlow(
 
     /**
      * Одна попытка применения. begin → смена узла → проверка трафика через туннель → при неудаче возврат и отдельная проверка.
-     * Возвращает итог ("restored" | "kept_prev" | "unknown") или "stale" — сверить состояние без повтора команды.
+     * Возвращает итог, "closed" (запрос закрыт без итога) или "stale" — сверить состояние без повтора команды.
      */
     suspend fun apply(reqId: String, consentId: String): String {
         if (!isCurrent(reqId) || consentId.isBlank()) return "stale"

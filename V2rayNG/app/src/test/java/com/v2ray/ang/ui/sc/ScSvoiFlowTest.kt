@@ -263,6 +263,45 @@ class ScSvoiFlowTest {
         assertEquals(1, api.count("apply"))
     }
 
+    @Test fun revokedDuringApplyStopsReportsWithoutReplayingSuccess() = runBlocking {
+        val st = activeStore()
+        val api = FakeApi().apply {
+            intercept = { op ->
+                if (op == "report") ScSvoiApi.Resp(200, JSONObject().put("ok", true)
+                    .put("final", true).put("outcome", JSONObject.NULL)) else null
+            }
+        }
+        val dev = FakeDev()
+        val result = flow(api, dev, st).apply("r1", "c1")
+        assertEquals("closed", result)
+        assertEquals("Запрос закрыт. Итог не подтверждён.", ScSvoiNet.outcomeText(result))
+        assertTrue(st.m.isEmpty())
+        assertEquals(null, flow(api, dev, st).recover())
+        assertEquals(1, api.count("report"))
+        assertEquals(1, dev.restarts)
+    }
+
+    @Test fun incompleteOrUnconfirmedReportKeepsPendingResult() = runBlocking {
+        for (reply in listOf(
+            JSONObject().put("ok", true).put("final", true),
+            JSONObject().put("ok", true).put("outcome", JSONObject.NULL),
+            JSONObject().put("ok", true).put("outcome", JSONObject.NULL).put("final", false),
+            JSONObject().put("ok", false).put("outcome", JSONObject.NULL).put("final", true),
+        )) {
+            val st = activeStore()
+            val api = FakeApi().apply {
+                intercept = { op -> if (op == "report") ScSvoiApi.Resp(200, reply) else null }
+            }
+            val dev = FakeDev()
+            flow(api, dev, st).apply("r1", "c1")
+            assertEquals("r1|c1|restored", st.get("pending_report"))
+            api.intercept = null
+            assertEquals("restored", flow(api, dev, st).recover())
+            assertTrue(st.m.isEmpty())
+            assertEquals(1, dev.restarts)
+        }
+    }
+
     @Test fun noSeatOrDisabledCommandsHideHelpButNetworkOutagePreservesIt() {
         val seat = JSONObject().put("org_name", "Антон")
         val status = JSONObject().put("svoi", seat)

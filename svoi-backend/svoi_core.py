@@ -604,13 +604,13 @@ class Svoi:
             c = self.q1("SELECT * FROM svoi_consents WHERE id=? AND req_id=?", str(consent_id), rid)
             if not c or c["status"] != "used":
                 raise SvoiError(409, "Нет применённого согласия")
-            if r["status"] == "done":                              # дубль или опоздавший отчёт: итог не меняется
-                return {"ok": True, "outcome": r["outcome"]}
+            if r["status"] != "applying":                          # закрытый запрос не оживает, в том числе после отключения «Свои»
+                return {"ok": True, "outcome": r["outcome"], "final": True}
             d.execute("UPDATE svoi_requests SET status='done', outcome=?, closed_at=? WHERE id=? AND status='applying'", (outcome, self.now(), rid))
             if outcome == "restored":
                 self.event(r["org_id"], "restored")
         self.notify(r["org_id"], f"«{s['tv_name']}»: {OUTCOME_TEXT[outcome]}.", link=f"?svoi={rid}")
-        return {"ok": True, "outcome": outcome}
+        return {"ok": True, "outcome": outcome, "final": True}
 
     # ================= администратор =================
     def metrics(self):

@@ -349,6 +349,21 @@ class Help(unittest.TestCase):
         self.assertEqual(w.s.tv_state(tv, rid)["request"]["outcome"], "unknown")
         self.assertEqual(w.s.tv_report(tv, rid, cid, "restored")["outcome"], "unknown")   # команда не оживает
 
+    def test_disabled_during_apply_rejects_late_reports_without_success_or_notification(self):
+        w = W()
+        tv = w.bound()
+        rid, _, cid = w.to_consent(tv)
+        w.s.tv_apply(tv, rid, cid)
+        w.s.set_enabled(False)
+        before = len(w.e.sink)
+        for result in ("restored", "restored", "unknown"):
+            self.assertEqual(w.s.tv_report(tv, rid, cid, result), {"ok": True, "outcome": None, "final": True})
+        self.assertEqual(w.s.tv_state(tv, rid)["request"]["status"], "revoked")
+        self.assertEqual(w.s.metrics()["restored"], 0)
+        self.assertEqual(len(w.e.sink), before)
+        w.s.set_enabled(True)
+        self.assertTrue(w.s.entitlement(ORG)["active"])
+
     def test_cancel_and_new_request_after(self):
         w = W()
         tv = w.bound()

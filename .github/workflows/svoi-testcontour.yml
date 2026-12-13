@@ -84,25 +84,32 @@ jobs:
           unzip -oq x.zip xray
           chmod +x xray
 
-      - name: Enable KVM
+      - name: Prepare disposable Android TV 34 image and KVM
         run: |
+          sdkmanager --install 'emulator' 'system-images;android-34;android-tv;x86' --channel=0
+          echo no | avdmanager create avd --name svoi --package 'system-images;android-34;android-tv;x86' --device tv_1080p
+          printf 'hw.cpu.ncore=2\nhw.ramSize=3072M\n' >> "$HOME/.android/avd/svoi.avd/config.ini"
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod 0660 /dev/kvm
 
-      - name: Demo on Android TV emulator
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+      - name: Run stock TV emulator and fixtures in a loopback-only Linux network namespace
         env:
           SVOI_DISPOSABLE: ${{ runner.environment }}
-        with:
-          api-level: 34
-          target: android-tv
-          arch: x86
-          profile: tv_1080p
-          disable-animations: true
-          ram-size: 3072M
-          emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash e2e/svoi_demo.sh
+        run: |
+          set -euo pipefail
+          test "$SVOI_DISPOSABLE" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test "$(id -u)" -ne 0
+          # Only bring up lo in a freshly created network namespace. Drop privileges before running any project code.
+          sudo -n unshare --net -- /bin/bash -euc '
+            ip link set dev lo up
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+                env -i HOME="$3" USER="$4" LOGNAME="$4" LANG=C.UTF-8 \
+                ANDROID_HOME="$5" ANDROID_SDK_ROOT="$5" ANDROID_AVD_HOME="$3/.android/avd" \
+                PATH="$5/platform-tools:$5/emulator:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+                SVOI_HOST_NS="$6" SVOI_DISPOSABLE="$7" GITHUB_ACTIONS="$8" \
+                /bin/bash e2e/svoi_avd.sh
+          ' svoi "$(id -u)" "$(id -g)" "$HOME" "$USER" "$ANDROID_HOME" "$(readlink /proc/self/ns/net)" "$SVOI_DISPOSABLE" "$GITHUB_ACTIONS"
 
       - name: Upload demo results
         if: always()

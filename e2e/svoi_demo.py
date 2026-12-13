@@ -70,13 +70,18 @@ def check(name, ok, detail=""):
 
 # ---------- интерфейс эмулятора ----------
 def dump():
-    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
-    raw = sh("adb", "exec-out", "cat", "/sdcard/ui.xml").stdout.decode("utf8", "replace")
+    # Не используем дамп предыдущего экрана, если новый запрос не удался.
+    path = f"/sdcard/svoi_{time.monotonic_ns()}.xml"
+    if sh("adb", "shell", "uiautomator", "dump", path).returncode:
+        return []
+    raw = sh("adb", "exec-out", "cat", path).stdout.decode("utf8", "replace")
     try:
         root = ET.fromstring(raw)
     except ET.ParseError:
         return []
-    return [{"text": n.get("text", ""), "focused": n.get("focused") == "true"} for n in root.iter("node")]
+    return [{"text": n.get("text", ""), "focused": n.get("focused") == "true",
+             "package": n.get("package", ""), "id": n.get("resource-id", ""),
+             "enabled": n.get("enabled") == "true"} for n in root.iter("node")]
 
 
 def texts():
@@ -98,14 +103,49 @@ def key(k):
     time.sleep(0.8)
 
 
+def vpn_dialog(nodes):
+    """Строго стандартный английский диалог Android 14 и предложение именно от этого приложения."""
+    if not nodes or {n["package"] for n in nodes} != {"com.android.vpndialogs"}:
+        return False
+    title = any(n["text"].strip().casefold() == "connection request" for n in nodes)
+    warning = any(n["id"] == "com.android.vpndialogs:id/warning"
+                  and re.match(r"^Siberia Connect(?: TV)? wants to set up a VPN connection\b",
+                               " ".join(n["text"].split())) for n in nodes)
+    ok = [n for n in nodes if n["id"] == "android:id/button1" and n["text"].strip().upper() == "OK"]
+    cancel = any(n["id"] == "android:id/button2" and n["text"].strip().upper() == "CANCEL" for n in nodes)
+    return title and warning and cancel and len(ok) == 1 and ok[0]["enabled"]
+
+
+def accept_vpn_prompt():
+    deadline = time.monotonic() + 90
+    moves = iter(["RIGHT", "DOWN", "LEFT", "UP"] * 2)
+    while time.monotonic() < deadline:
+        nodes = dump()
+        if not nodes or {n["package"] for n in nodes} == {PKG}:
+            time.sleep(1)
+            continue
+        if not vpn_dialog(nodes):
+            raise RuntimeError("Unexpected VPN dialog: no confirmation sent")
+        if any(n["id"] == "android:id/button1" and n["focused"] and n["enabled"]
+               and n["text"].strip().upper() == "OK" for n in nodes):
+            key("KEYCODE_DPAD_CENTER")
+            check("штатный диалог VPN: фокус на OK для тестового приложения", True)
+            return
+        direction = next(moves, None)
+        if not direction:
+            raise RuntimeError("Cannot focus OK in Android VPN dialog")
+        key("KEYCODE_DPAD_" + direction)
+    raise RuntimeError("No Android VPN prompt")
+
+
 def focus_to(sub, tries=10):
     """Пультом (вниз/вверх) подвести фокус к кнопке с текстом sub."""
     seq = (["KEYCODE_DPAD_DOWN"] * 4 + ["KEYCODE_DPAD_RIGHT"] + ["KEYCODE_DPAD_UP"] * 5 + ["KEYCODE_DPAD_LEFT"]) * 2
     for i in range(len(seq) + 1):
-        if any(sub in n["text"] for n in dump() if n["focused"]):
+        if any(sub in n["text"] for n in dump() if n["focused"] and n["enabled"] and n["package"] == PKG):
             return True
         key(seq[i % len(seq)])
-    return any(sub in n["text"] for n in dump() if n["focused"])
+    return any(sub in n["text"] for n in dump() if n["focused"] and n["enabled"] and n["package"] == PKG)
 
 
 def click(sub):
@@ -177,8 +217,6 @@ def main():
     check("приглашение принято близким (бот — приёмник сообщений)", pv.get("ok") and helper("info")["seats"][0]["status"] == "accepted")
 
     # --- установка и запуск APK ---
-    adb("shell", "appops", "set", PKG, "ACTIVATE_VPN", "allow")       # системное согласие VPN для тестового пакета
-    adb("shell", "logcat", "-c")
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LEANBACK_LAUNCHER", "1")
     check("ТВ показывает вход (код привязки)", wait_text("Siberia Connect", 60))
     shot("01_pair_screen")
@@ -200,6 +238,7 @@ def main():
 
     # --- подключение VPN на самом ТВ ---
     click("Подключить")
+    accept_vpn_prompt()
     ok = wait_text("Подключено", 150)
     shot("03_connected")
     check("VPN на ТВ подключён через узел (ядро в APK)", ok)
@@ -296,17 +335,13 @@ if __name__ == "__main__":
     if (os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("SVOI_DISPOSABLE") != "github-hosted"
             or os.getenv("SVOI_PKG") != PKG or not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", ""))):
         raise SystemExit("Run e2e/svoi_demo.sh on the isolated CI emulator")
-    for fw in ("iptables", "ip6tables"):
-        for chain, target in (("OUTPUT", "SVOI_TEST"), ("SVOI_TEST", "DROP")):
-            if sh("adb", "shell", fw, "-w", "-C", chain, "-j", target).returncode:
-                raise SystemExit("Missing emulator egress isolation")
+    from svoi_net import verify
+    verify(services=True)
     try:
         main()
     except Exception as e:                                   # любая неожиданность попадает в отчёт, артефакты сохраняются
         check("сценарий завершился без исключения", False, repr(e))
     finally:
-        adb("logcat", "-d", "-t", "3000")
-        open(f"{OUT}/logcat.txt", "w", encoding="utf8").write(adb("logcat", "-d", timeout=120))
         shot("99_final")
         bad = [c for c in CHECKS if not c[1]]
         with open(f"{OUT}/RESULT.md", "w", encoding="utf8") as f:

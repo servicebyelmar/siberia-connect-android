@@ -4,6 +4,7 @@ set -euo pipefail
 fail() { echo "Svoi preflight: $*" >&2; exit 1; }
 # Не затрагиваем телефон, ТВ или сохранённый локальный AVD. Нужен свежий эмулятор в одноразовой CI-машине.
 [[ ${GITHUB_ACTIONS:-} == true && ${SVOI_DISPOSABLE:-} == github-hosted ]] || fail "ephemeral CI only"
+python3 -B e2e/svoi_net.py
 OUT=demo_out; mkdir -p "$OUT"
 ROOT=$(pwd)
 PKG=com.siberiaconnect.vpn.tv.svoitest
@@ -28,32 +29,7 @@ export ANDROID_SERIAL
 packages=$(adb shell pm list packages)
 [[ $packages == *package:android* && $packages != *package:com.siberiaconnect.vpn* ]] || fail "expected a clean AVD"
 
-# Защита действует внутри одноразового AVD, даже если в приложение вернётся внешний запрос.
-# Сеть хоста не меняем. Без обеих таблиц не устанавливаем и не запускаем приложение.
-adb root
-adb wait-for-device
-[[ $(adb shell id -u) == 0 ]] || fail "cannot isolate this image"
-adb shell 'set -e
-for fw in iptables ip6tables; do
-    "$fw" -w -N SVOI_TEST
-    "$fw" -w -A SVOI_TEST -o lo -j RETURN
-    if [ "$fw" = iptables ]; then
-        for port in 8099 10001 10002; do
-            "$fw" -w -A SVOI_TEST -d 10.0.2.2 -p tcp --dport "$port" -j RETURN
-        done
-    fi
-    "$fw" -w -A SVOI_TEST -j DROP
-    "$fw" -w -I OUTPUT 1 -j SVOI_TEST
-done'
-verify_isolation() {
-  adb shell 'set -e
-  for fw in iptables ip6tables; do
-      "$fw" -w -C OUTPUT -j SVOI_TEST
-      "$fw" -w -C SVOI_TEST -j DROP
-      "$fw" -w -S SVOI_TEST
-  done' | tee -a "$OUT/isolation.txt"
-}
-verify_isolation
+verify_isolation() { python3 -B e2e/svoi_net.py --services | tee -a "$OUT/isolation.txt"; }
 unset SVOI_BOT_TOKEN SVOI_BOT_SECRET SVOI_BILLING_SECRET
 pids=()
 cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; }
@@ -75,6 +51,7 @@ python3 -u svoi-backend/svoi_server.py --host 127.0.0.1 --port 8099 --test > "$O
 pids+=("$!")
 sleep 4
 for pid in "${pids[@]}"; do kill -0 "$pid"; done
+verify_isolation
 curl -fsS --noproxy '*' --max-time 5 -X POST http://127.0.0.1:8099/test/metrics > /dev/null
 adb install apk/tv.apk 2>&1 | tee "$OUT/install.txt"
 grep -q '^Success' "$OUT/install.txt" || fail "could not install debug TV APK"
