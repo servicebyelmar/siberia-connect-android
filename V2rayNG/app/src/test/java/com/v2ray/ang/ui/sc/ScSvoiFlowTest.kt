@@ -25,12 +25,14 @@ class ScSvoiFlowTest {
 
     private class FakeApi : ScSvoiApi({ "tok" }, "http://invalid/") {
         val calls = ArrayList<Pair<String, JSONObject>>()
+        var intercept: ((String) -> Resp?)? = null
         var applyOk = true
         var reportFailures = 0
         var serverStatus = "applying"
         var serverOutcome: String? = null
         override fun call(op: String, body: JSONObject): Resp {
             calls.add(op to body)
+            intercept?.invoke(op)?.let { return it }
             return when (op) {
                 "apply" -> if (applyOk) Resp(200, JSONObject().put("ok", true).put("node", "Финляндия")) else Resp(200, JSONObject().put("ok", false))
                 "report" -> if (reportFailures > 0) { reportFailures--; Resp(0, null) }
@@ -76,7 +78,9 @@ class ScSvoiFlowTest {
         }
     }
 
-    private fun flow(api: FakeApi, dev: FakeDev, st: MemStore = MemStore()) = ScSvoiFlow(api, dev, st) { 0L }
+    private fun activeStore() = MemStore().apply { put("req", "r1"); put("crid", "client-1") }
+
+    private fun flow(api: FakeApi, dev: FakeDev, st: MemStore = activeStore()) = ScSvoiFlow(api, dev, st) { 0L }
 
     @Test fun threeEmergencyCasesAreDistinguished() {
         assertEquals(ScSvoiNet.Diag.TUNNEL_BROKEN, ScSvoiNet.diagnose(true, true, true, ScSvoiNet.verifyTunnel("5.5.5.5", "5.5.5.5")))
@@ -107,7 +111,7 @@ class ScSvoiFlowTest {
     }
 
     @Test fun successfulSwitchIsConfirmedByTunnelTraffic() = runBlocking {
-        val api = FakeApi(); val dev = FakeDev(); val st = MemStore()
+        val api = FakeApi(); val dev = FakeDev(); val st = activeStore()
         assertEquals("restored", flow(api, dev, st).apply("r1", "c1"))
         assertEquals("restored", api.last("report").getString("outcome"))
         assertEquals("Финляндия", dev.selected)
@@ -143,7 +147,7 @@ class ScSvoiFlowTest {
     }
 
     @Test fun lostReportIsRetriedLaterAndNeverRerunsApply() = runBlocking {
-        val api = FakeApi().apply { reportFailures = 4 }; val dev = FakeDev(); val st = MemStore()
+        val api = FakeApi().apply { reportFailures = 4 }; val dev = FakeDev(); val st = activeStore()
         val f = flow(api, dev, st)
         assertEquals("restored", f.apply("r1", "c1"))
         assertEquals(4, api.count("report"))
@@ -151,6 +155,148 @@ class ScSvoiFlowTest {
         api.reportFailures = 0
         assertEquals("restored", f.recover())
         assertEquals(1, api.count("apply"))
+    }
+
+    @Test fun statusDoesNotLoseRequestsOnOutageMalformedOrMismatchedReply() {
+        val api = FakeApi()
+        val f = flow(api, FakeDev())
+        for (resp in listOf(
+            ScSvoiApi.Resp(503, JSONObject().put("ok", false)),
+            ScSvoiApi.Resp(429, JSONObject().put("ok", false)),
+            ScSvoiApi.Resp(200, JSONObject().put("ok", true)),
+            ScSvoiApi.Resp(200, JSONObject().put("ok", true).put("request", JSONObject())),
+            ScSvoiApi.Resp(200, JSONObject().put("ok", true).put("request", JSONObject().put("id", "older").put("status", "done")))
+        )) {
+            api.intercept = { resp }
+            assertEquals(null, f.state())
+            assertEquals("r1", f.activeRequestId())
+        }
+        api.intercept = { ScSvoiApi.Resp(200, JSONObject().put("ok", true).put("request", JSONObject.NULL)) }
+        assertEquals(false, f.state()?.present)
+        api.intercept = { ScSvoiApi.Resp(404, JSONObject().put("ok", false)) }
+        assertEquals(false, f.state()?.present)
+    }
+
+    @Test fun lostDeclineOrCancelDoesNotClearActiveRequest() {
+        for (resp in listOf(ScSvoiApi.Resp(0, null), ScSvoiApi.Resp(503, JSONObject()),
+            ScSvoiApi.Resp(200, JSONObject().put("ok", false)))) {
+            val api = FakeApi().apply { intercept = { resp } }
+            val st = activeStore()
+            val f = flow(api, FakeDev(), st)
+            f.consent("r1", "p1", false)
+            assertEquals("r1", f.activeRequestId())
+            assertFalse(f.cancel("r1"))
+            assertEquals("client-1", st.get("crid"))
+            assertEquals("r1", f.activeRequestId())
+            assertEquals(0, api.count("apply"))
+            api.intercept = null
+            assertTrue(f.cancel("r1"))
+            assertTrue(st.m.isEmpty())
+        }
+    }
+
+    @Test fun lateCancelOrReportCannotEraseNewerRequest() = runBlocking {
+        for (op in listOf("cancel", "report")) {
+            val api = FakeApi()
+            val st = activeStore()
+            val f = flow(api, FakeDev(), st)
+            api.intercept = { call ->
+                if (call == op) {
+                    st.m.clear()
+                    st.put("req", "r2"); st.put("crid", "client-2")
+                    st.put("pending_report", "r2|c2|unknown")
+                }
+                null
+            }
+            if (op == "cancel") f.cancel("r1") else f.apply("r1", "c1")
+            assertEquals("r2", f.activeRequestId())
+            assertEquals("client-2", st.get("crid"))
+            assertEquals("r2|c2|unknown", st.get("pending_report"))
+        }
+    }
+
+    @Test fun lostApplyResponseDoesNotForgetOrRetryCommand() = runBlocking {
+        val api = FakeApi().apply { intercept = { ScSvoiApi.Resp(503, JSONObject()) } }
+        val dev = FakeDev()
+        val f = flow(api, dev)
+        f.apply("r1", "c1")
+        assertEquals("r1", f.activeRequestId())
+        assertEquals(null, f.recover())
+        assertEquals(0, dev.restarts)
+        assertEquals(1, api.count("apply"))
+    }
+
+    @Test fun offlineRecoveryDoesNotRestartVpnOrDropUnconfirmedRequest() = runBlocking {
+        val api = FakeApi().apply { intercept = { ScSvoiApi.Resp(0, null) } }
+        val dev = FakeDev().apply { selected = "Финляндия"; apiOk = false }
+        val st = activeStore().apply {
+            put("phase", "applying"); put("consent", "c1"); put("node", "Финляндия")
+            put("prev_guid", "Нидерланды")
+        }
+        val f = flow(api, dev, st)
+        assertEquals(null, f.recover())
+        assertEquals(0, dev.restarts)
+        assertEquals("Финляндия", dev.selected)
+        assertEquals("r1", f.activeRequestId())
+        api.intercept = null
+        dev.apiOk = true
+        assertEquals("restored", f.recover())
+        assertEquals(0, api.count("apply"))
+    }
+
+    @Test fun reportIsPersistedBeforeFirstAttemptAndClearedOnlyWhenFinal() = runBlocking {
+        val st = activeStore()
+        val api = FakeApi().apply {
+            intercept = { op ->
+                if (op == "report") {
+                    assertEquals("r1|c1|restored", st.get("pending_report"))
+                    ScSvoiApi.Resp(200, JSONObject().put("ok", true).put("final", false))
+                } else null
+            }
+        }
+        val f = flow(api, FakeDev(), st)
+        f.apply("r1", "c1")
+        assertEquals("r1|c1|restored", st.get("pending_report"))
+        api.intercept = null
+        assertEquals("restored", f.recover())
+        assertTrue(st.m.isEmpty())
+        assertEquals(1, api.count("apply"))
+    }
+
+    @Test fun noSeatOrDisabledCommandsHideHelpButNetworkOutagePreservesIt() {
+        val seat = JSONObject().put("org_name", "Антон")
+        val status = JSONObject().put("svoi", seat)
+        assertEquals("Антон", ScSvoiNet.organizer(status, ""))
+        assertEquals("Антон", ScSvoiNet.organizer(null, "Антон"))
+        seat.put("commands", false)
+        assertEquals("", ScSvoiNet.organizer(status, "Антон"))
+        assertEquals("", ScSvoiNet.organizer(JSONObject(), "Антон"))
+        seat.put("commands", true).put("org_name", JSONObject.NULL)
+        assertEquals("", ScSvoiNet.organizer(status, "Антон"))
+    }
+
+    @Test fun lateApprovalCannotApplyToNewRequest() {
+        val st = activeStore()
+        val api = FakeApi().apply {
+            intercept = {
+                st.put("req", "r2")
+                ScSvoiApi.Resp(200, JSONObject().put("ok", true).put("consent_id", "c1"))
+            }
+        }
+        val f = flow(api, FakeDev(), st)
+        assertEquals("", f.consent("r1", "p1", true))
+        assertFalse(f.finishIfCurrent("r1"))
+        assertEquals("r2", f.activeRequestId())
+        assertEquals(0, api.count("apply"))
+    }
+
+    @Test fun pendingReportFromOlderRequestIsNotSentForNewSeat() = runBlocking {
+        val st = activeStore().apply { put("pending_report", "old|consent|restored") }
+        val api = FakeApi()
+        val f = flow(api, FakeDev(), st)
+        assertEquals(null, f.recover())
+        assertEquals(0, api.count("report"))
+        assertEquals("r1", f.activeRequestId())
     }
 
     @Test fun outcomeTextsMatchSpec() {

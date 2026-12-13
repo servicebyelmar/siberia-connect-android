@@ -244,7 +244,6 @@ def main():
 
     # ======== Сценарий 2: «Отклонить» — текущий узел сохраняется ========
     rec = Rec("demo_decline")
-    c2 = len(ctl_lines())
     click("Попросить помощи")
     wait_text("Получатель", 15)
     click("Отправить")
@@ -262,12 +261,26 @@ def main():
     rec.stop()
     st = helper("req", {"id": rid2})["request"]
     check("у помощника запрос закрыт как отклонённый", st["status"] == "declined", st["status"])
-    tail = [x for x in ctl_lines()[c2:] if x != "127.0.0.1"]
-    check("после отказа трафик по-прежнему через второй узел", NODE_SRC[cur] not in tail, f"журнал сервера: {ctl_lines()[c2:]}")
     click("Назад")
     time.sleep(2)
     shot("10_after_decline")
-    check("повторное согласие на отклонённое предложение невозможно", http("/app/api/v1/svoi/tv/consent", {"id": rid2, "prop_id": "x", "decision": "accept"}, **{"X-App-Token": "bad"}).get("ok") is not True)
+    # Только новая проверка из самого APK ПОСЛЕ отказа доказывает, что туннель остался прежним.
+    # Повторное согласие с настоящими id и сессией проверяется отдельно в e2e_svoi.scenario_decline.
+    c2 = len(ctl_lines())
+    click("Попросить помощи")
+    click("Отправить")
+    rid3 = wait_request()
+    if not check("получен отдельный контрольный запрос после отказа", bool(rid3) and rid3 not in (rid, rid2)):
+        return
+    r3 = helper("req", {"id": rid3})["request"]
+    after_decline = ctl_lines()[c2:]
+    tail = [x for x in after_decline if x != "127.0.0.1"]
+    check("после отказа трафик по-прежнему через второй узел",
+          (r3.get("current") or {}).get("name") == target and bool(tail) and set(tail) == {NODE_SRC[target]},
+          f"журнал сервера после отказа: {after_decline}")
+    click("Отменить запрос")
+    check("контрольный запрос закрыт с пульта", wait_text("Попросить помощи", 30)
+          and helper("req", {"id": rid3})["request"]["status"] == "cancelled")
     log("метрики:", json.dumps(http("/test/metrics"), ensure_ascii=False))
 
 

@@ -136,9 +136,9 @@ class ScTvActivity : ComponentActivity() {
                 if (::helpView.isInitialized && helpView.visibility == View.VISIBLE) closeHelp() else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
-        if (account.token.isNotEmpty()) lifecycleScope.launch(Dispatchers.IO) {
-            val o = runCatching { svoiFlow.recover() }.getOrNull()
-            if (o != null) showResult(o)
+        if (account.token.isNotEmpty()) lifecycleScope.launch {
+            val o = withContext(Dispatchers.IO) { runCatching { svoiFlow.recover() }.getOrNull() }
+            if (o != null && account.token.isNotEmpty() && helpView.visibility != View.VISIBLE) showResult(o)
         }
     }
 
@@ -387,9 +387,9 @@ class ScTvActivity : ComponentActivity() {
             (title?.let { if (irbis) "$it\nКазахстан · СНГ и сервисы" else "Сервер: $it" } ?: "")
         btnBoot.text = if (MmkvManager.decodeStartOnBoot()) "Автозапуск включён" else "Автозапуск выключен"
         btnConnect.isEnabled = !busy
-        val seat = account.last?.optJSONObject("svoi")
-        if (seat != null) appPrefs.edit().putString("svoi_org", seat.optString("org_name")).apply()
-        val org = appPrefs.getString("svoi_org", "").orEmpty()
+        val cachedOrg = appPrefs.getString("svoi_org", "").orEmpty()
+        val org = ScSvoiNet.organizer(account.last, cachedOrg)
+        if (org != cachedOrg) appPrefs.edit().putString("svoi_org", org).apply()
         btnHelp.visibility = if (org.isNotEmpty()) View.VISIBLE else View.GONE
         btnHelp.text = if (svoiFlow.activeRequestId().isNotEmpty()) "Запрос помощи: открыть" else "Попросить помощи"
     }
@@ -397,6 +397,8 @@ class ScTvActivity : ComponentActivity() {
     // ───────────── вход (QR + мастер-ключ) ─────────────
 
     private fun showPair() = runOnUiThread {
+        helpJob?.cancel(); helpJob = null
+        helpView.visibility = View.GONE
         mainView.visibility = View.GONE
         pairView.visibility = View.VISIBLE
         authVm.pairingEnabled = true
@@ -537,8 +539,8 @@ class ScTvActivity : ComponentActivity() {
     private fun sendHelp() {
         helpScreen("Отправляем…", "Проверяем соединение и отправляем запрос.", null, null, "Назад", { closeHelp() })
         helpJob?.cancel()
-        helpJob = lifecycleScope.launch(Dispatchers.IO) {
-            when (val r = svoiFlow.create()) {
+        helpJob = lifecycleScope.launch {
+            when (val r = withContext(Dispatchers.IO) { svoiFlow.create() }) {
                 is ScSvoiFlow.Create.NoNetwork -> helpScreen("Нет интернета",
                     "Проверьте, что телевизор подключён к Wi-Fi или кабелю: откройте настройки сети телевизора, дождитесь подключения и повторите.",
                     "Повторить", { sendHelp() }, "Назад", { closeHelp() })
@@ -555,10 +557,13 @@ class ScTvActivity : ComponentActivity() {
     private fun startPolling() {
         helpJob?.cancel()
         val id = svoiFlow.activeRequestId()
+        if (id.isEmpty()) { closeHelp(); return }
         var lastOk = hhmm()
-        helpJob = lifecycleScope.launch(Dispatchers.IO) {
+        // Возвращаемся на главный поток только из живого задания: поздний ответ не заменит экран нового запроса.
+        helpJob = lifecycleScope.launch {
             while (true) {
-                val st = runCatching { svoiFlow.state(id) }.getOrNull()
+                val st = withContext(Dispatchers.IO) { svoiFlow.state(id) }
+                if (id != svoiFlow.activeRequestId()) return@launch
                 if (st == null) {
                     helpScreen("Нет связи с сервисом", "Последнее известное состояние: запрос отправлен, ответ получен в $lastOk. Повторяем попытку.", null, null, "Назад", { closeHelp() })
                 } else {
@@ -572,29 +577,38 @@ class ScTvActivity : ComponentActivity() {
 
     /** true — опрос закончен. */
     private suspend fun handleState(id: String, st: ScSvoiFlow.St): Boolean {
-        if (st.http == 401) { signedOut("доступ отозван"); return true }
+        // Отзыв места «Свои» не означает отзыв личной подписки. Только /status подтверждает выход.
+        if (st.http == 401 || st.http == 403) {
+            if (svoiFlow.finishIfCurrent(id)) {
+                closeHelp()
+                lifecycleScope.launch(Dispatchers.IO) { recheckAccount() }
+            }
+            return true
+        }
+        if (st.recheck && st.status in setOf("open", "proposed")) {
+            withContext(Dispatchers.IO) { runCatching { svoiFlow.reprobe(id) } }
+            if (id != svoiFlow.activeRequestId()) return true
+        }
         when {
             !st.present -> {
-                svoiStore.remove("req", "crid")
+                if (!svoiFlow.finishIfCurrent(id)) return true
                 helpScreen("Запрос закрыт", "Этого запроса уже нет. Можно отправить новый.", "Назад", { closeHelp() }, null, null)
                 return true
             }
             st.status == "open" -> {
-                if (st.recheck) runCatching { svoiFlow.reprobe(id) }
                 helpScreen("Запрос отправлен", "${orgName()} получил сообщение и выберет, на какой узел переключиться. Можно нажать «Назад»: запрос не пропадёт.",
-                    null, null, "Отменить запрос", { lifecycleScope.launch(Dispatchers.IO) { svoiFlow.cancel(id); closeHelp() } })
+                    null, null, "Отменить запрос", { cancelHelp(id) })
             }
             st.status == "proposed" -> {
-                if (st.recheck) runCatching { svoiFlow.reprobe(id) }
                 helpScreen("${st.helper.ifEmpty { orgName() }} предлагает переключить VPN на «${st.node}»",
                     "Переключение займёт меньше минуты. Если что-то пойдёт не так, телевизор вернёт прежний узел. Без вашего нажатия ничего не изменится.",
                     "Переключить", { answer(id, st, true) }, "Отклонить", { answer(id, st, false) })
             }
             st.status == "accepted" || st.status == "applying" ->
                 helpScreen("Переключаем…", "Проверяем, что трафик идёт через новый узел.", null, null, null, null)
-            st.status == "done" -> { svoiStore.remove("req", "crid"); showResult(st.outcome ?: "unknown"); return true }
+            st.status == "done" -> { if (svoiFlow.finishIfCurrent(id)) showResult(st.outcome ?: "unknown"); return true }
             else -> {
-                svoiStore.remove("req", "crid")
+                if (!svoiFlow.finishIfCurrent(id)) return true
                 val t = when (st.status) {
                     "declined" -> "Вы отклонили предложение. Ничего не менялось."
                     "expired" -> "Время запроса истекло. Ничего не менялось."
@@ -608,21 +622,35 @@ class ScTvActivity : ComponentActivity() {
         return false
     }
 
+    private fun cancelHelp(id: String) {
+        if (id != svoiFlow.activeRequestId()) return
+        helpJob?.cancel()
+        helpScreen(getString(R.string.sc_auth_waiting), "", null, null, null, null)
+        helpJob = lifecycleScope.launch {
+            if (withContext(Dispatchers.IO) { svoiFlow.cancel(id) }) closeHelp()
+            else if (id == svoiFlow.activeRequestId()) startPolling()
+        }
+    }
+
     private fun answer(id: String, st: ScSvoiFlow.St, accept: Boolean) {
+        if (id != svoiFlow.activeRequestId()) return
         helpJob?.cancel()
         helpScreen(if (accept) "Переключаем…" else "Отправляем ответ…", "Подождите.", null, null, null, null)
-        helpJob = lifecycleScope.launch(Dispatchers.IO) {
-            val cid = svoiFlow.consent(id, st.propId, accept)
-            if (!accept) { helpScreen("Запрос закрыт", "Вы отклонили предложение. Ничего не менялось.", "Назад", { closeHelp() }, null, null); return@launch }
-            if (cid.isEmpty()) { helpScreen("Предложение устарело", "Ничего не менялось. Если связи всё ещё нет, отправьте запрос заново.", "Назад", { closeHelp() }, null, null); return@launch }
-            val o = svoiFlow.apply(id, cid)
-            if (o == "stale") helpScreen("Предложение устарело", "Ничего не менялось. Если связи всё ещё нет, отправьте запрос заново.", "Назад", { closeHelp() }, null, null)
-            else showResult(o)
+        helpJob = lifecycleScope.launch {
+            val cid = withContext(Dispatchers.IO) { svoiFlow.consent(id, st.propId, accept) }
+            if (id != svoiFlow.activeRequestId()) return@launch
+            // Подтверждение «отклонено» даёт только сервер. Ответ мог потеряться или предложение могло смениться.
+            if (!accept || cid.isEmpty()) { startPolling(); return@launch }
+            val o = withContext(Dispatchers.IO) { svoiFlow.apply(id, cid) }
+            if (o == "stale") {
+                if (id == svoiFlow.activeRequestId()) startPolling()
+            } else showResult(o)
         }
     }
 
     private fun showResult(outcome: String) {
-        helpScreen(ScSvoiNet.outcomeText(outcome), "Результат получили и телевизор, и ${orgName()}. Проверено в ${hhmm()}.", "Готово", { closeHelp() }, null, null)
+        // Локальная проверка не доказывает, что сообщение уже доставлено помощнику.
+        helpScreen(ScSvoiNet.outcomeText(outcome), "", "Готово", { closeHelp() }, null, null)
     }
 
     private inner class TvSvoiDevice : ScSvoiDevice {
@@ -669,11 +697,12 @@ class ScTvActivity : ComponentActivity() {
         val st = account.status()
         if (account.outcome == ScAccount.Outcome.REVOKED) { signedOut("сессия закончилась"); return }
         if (st != null && st.optString("state") == "active") ScVpn.applyActiveLink(this, did, st)
+        if (st != null) refreshUi()
     }
 
     private fun signedOut(reason: String) {
         appPrefs.edit().remove("svoi_org").apply()
-        svoiStore.remove("req", "crid", "phase", "consent", "node", "prev_guid", "prev_auto", "pending_report")
+        svoiFlow.reset()
         account.signOut()
         ScVpn.dropSub(this)
         runOnUiThread {

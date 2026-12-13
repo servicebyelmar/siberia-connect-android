@@ -1,7 +1,9 @@
 package com.v2ray.ang.ui.sc
 
 import android.content.SharedPreferences
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -17,6 +19,14 @@ import java.util.UUID
  */
 object ScSvoiNet {
     enum class Diag { NO_NETWORK, API_DOWN, VPN_OFF, TUNNEL_OK, TUNNEL_BROKEN }
+
+    /** При потере связи не забываем место, но явное отключение или снятие места имеет приоритет над кэшем. */
+    fun organizer(status: JSONObject?, cached: String): String {
+        if (status == null) return cached
+        val seat = status.optJSONObject("svoi") ?: return ""
+        if (seat.has("commands") && !seat.optBoolean("commands")) return ""
+        return (seat.opt("org_name") as? String)?.trim().orEmpty()
+    }
 
     /** Туннель подтверждён, только если внешний адрес через SOCKS ядра получен и отличается от адреса в обход туннеля. */
     fun verifyTunnel(directEgress: String?, tunnelEgress: String?): Boolean =
@@ -123,6 +133,8 @@ class ScSvoiFlow(
     private val pauseMs: (Long) -> Long = { it },
 ) {
     companion object {
+        // Старый и новый экземпляры Activity разделяют одни настройки. Не держим замок во время HTTP.
+        private val requestLock = Any()
         const val K_REQ = "req"; const val K_CRID = "crid"; const val K_PHASE = "phase"; const val K_CONSENT = "consent"
         const val K_NODE = "node"; const val K_PREV = "prev_guid"; const val K_PREV_AUTO = "prev_auto"; const val K_PENDING = "pending_report"
     }
@@ -141,6 +153,18 @@ class ScSvoiFlow(
 
     fun activeRequestId(): String = store.get(K_REQ)
 
+    private fun isCurrent(id: String) = id.isNotBlank() && id == activeRequestId()
+
+    fun finishIfCurrent(id: String): Boolean = synchronized(requestLock) {
+        if (!isCurrent(id)) return false
+        reset()
+        true
+    }
+
+    fun reset() = synchronized(requestLock) {
+        store.remove(K_REQ, K_CRID, K_PHASE, K_CONSENT, K_NODE, K_PREV, K_PREV_AUTO, K_PENDING)
+    }
+
     suspend fun create(): Create {
         if (!dev.wifiUp()) return Create.NoNetwork
         val direct = dev.directEgress() ?: return Create.ApiDown
@@ -148,22 +172,39 @@ class ScSvoiFlow(
         val tunnel = if (running) ScSvoiNet.verifyTunnel(direct, dev.tunnelEgress()) else false
         val diag = ScSvoiNet.diagnose(true, true, running, tunnel)
         val probe = dev.probe()
-        var crid = store.get(K_CRID)
-        if (crid.isEmpty()) { crid = UUID.randomUUID().toString().replace("-", "").take(32); store.put(K_CRID, crid) }
+        currentCoroutineContext().ensureActive()
+        val crid = synchronized(requestLock) {
+            store.get(K_CRID).ifEmpty {
+                UUID.randomUUID().toString().replace("-", "").take(32).also { store.put(K_CRID, it) }
+            }
+        }
         val r = api.call("help", JSONObject().put("client_req_id", crid).put("vpn_state", ScSvoiNet.vpnStateOf(diag))
             .put("net_state", ScSvoiNet.netStateOf(diag, probe.cur?.ok)).put("probe", probe.json()))
-        if (r.http == 0) return Create.ApiDown
-        val id = r.json?.optString("id").orEmpty()
-        if (r.ok && id.isNotEmpty()) { store.put(K_REQ, id); return Create.Sent(id) }
+        if (r.http == 0 || r.http == 429 || r.http >= 500) return Create.ApiDown
+        val id = (r.json?.opt("id") as? String).orEmpty()
+        if (r.ok && id.isNotBlank()) synchronized(requestLock) {
+            if (store.get(K_CRID) != crid || (activeRequestId().isNotBlank() && !isCurrent(id))) return Create.ApiDown
+            store.put(K_REQ, id)
+            return Create.Sent(id)
+        }
         return Create.Refused(r.json?.optString("error").orEmpty().ifEmpty { "Не удалось отправить запрос" })
     }
 
     /** Состояние запроса. null — нет связи с сервером (показываем последнее известное). */
     fun state(reqId: String = store.get(K_REQ)): St? {
         val r = api.call("state", JSONObject().put("id", reqId))
-        if (r.http == 0 || r.json == null) return null
-        val j = r.json
+        val j = r.json ?: return null
+        val terminalError = r.http in setOf(401, 403, 404) && j.opt("ok") == false
+        if (!r.ok && !terminalError) return null
         val q = j.optJSONObject("request")
+        // Оба сервера явно сигнализируют об отсутствии запроса: request:null либо HTTP 404.
+        // Неполный JSON, чужой id, ограничение частоты и 5xx не означают, что запрос закрыт.
+        if (reqId.isNotBlank() && !terminalError && q == null && !(j.has("request") && j.isNull("request"))) return null
+        if (q != null) {
+            if (reqId.isNotBlank() && q.has("id") && q.optString("id") != reqId) return null
+            if (q.optString("status") !in setOf("open", "proposed", "accepted", "applying", "done",
+                    "declined", "cancelled", "expired", "revoked")) return null
+        }
         return St(r.http, q?.optString("status").orEmpty(), q?.optString("node").orEmpty(), q?.optString("helper").orEmpty(),
             q?.optString("prop_id").orEmpty(), q?.optString("consent_id").orEmpty(), q?.optBoolean("recheck") == true,
             q?.optString("outcome")?.takeIf { it.isNotEmpty() && it != "null" }, q?.optInt("expires_in") ?: 0,
@@ -176,16 +217,16 @@ class ScSvoiFlow(
     }
 
     fun cancel(reqId: String): Boolean {
-        val ok = api.call("cancel", JSONObject().put("id", reqId)).ok
-        store.remove(K_REQ, K_CRID, K_PHASE, K_CONSENT, K_NODE)
-        return ok
+        if (!isCurrent(reqId)) return false
+        return api.call("cancel", JSONObject().put("id", reqId)).ok && finishIfCurrent(reqId)
     }
 
-    /** Согласие/отказ — только явное нажатие. Возвращает consent_id (согласие) или "" (отказ/устарело). */
+    /** Только явное согласие с подтверждённым id разрешает применение. В остальных случаях надо перечитать state. */
     fun consent(reqId: String, propId: String, accept: Boolean): String {
+        if (!isCurrent(reqId) || propId.isBlank()) return ""
         val r = api.call("consent", JSONObject().put("id", reqId).put("prop_id", propId).put("decision", if (accept) "accept" else "decline"))
-        if (!accept) { store.remove(K_REQ, K_CRID); return "" }
-        return if (r.ok) r.json?.optString("consent_id").orEmpty() else ""
+        if (!accept || !r.ok || !isCurrent(reqId)) return ""
+        return (r.json?.opt("consent_id") as? String)?.takeIf { it.isNotBlank() }.orEmpty()
     }
 
     private suspend fun verify(): Boolean {
@@ -195,32 +236,49 @@ class ScSvoiFlow(
     }
 
     private suspend fun report(reqId: String, consentId: String, outcome: String): String {
-        repeat(4) { i ->
-            val r = api.call("report", JSONObject().put("id", reqId).put("consent_id", consentId).put("outcome", outcome))
-            if (r.ok) { finish(); return r.json?.optString("outcome").orEmpty().ifEmpty { outcome } }
-            if (r.http in 400..499 && r.http != 429) { finish(); return outcome }
-            delay(pauseMs(2000L * (i + 1)))
+        // Сначала сохраняем итог: закрытие экрана или процесса во время HTTP не должно повторять переключение.
+        synchronized(requestLock) {
+            if (!isCurrent(reqId) || store.get(K_CONSENT) != consentId) return "stale"
+            store.put(K_PENDING, "$reqId|$consentId|$outcome")
         }
-        store.put(K_PENDING, "$reqId|$consentId|$outcome")      // дошлём при следующем запуске; сервер сам закроет как «не удалось подтвердить»
-        return outcome
+        repeat(4) { i ->
+            currentCoroutineContext().ensureActive()
+            if (!isCurrent(reqId)) return "stale"
+            val r = api.call("report", JSONObject().put("id", reqId).put("consent_id", consentId).put("outcome", outcome))
+            val result = r.json?.optString("outcome")
+            if (r.ok && r.json?.optBoolean("final", true) == true && result != null &&
+                result in setOf("restored", "kept_prev", "unknown")) {
+                return if (finishIfCurrent(reqId)) result else "stale"
+            }
+            if (r.http in 400..499 && r.http != 429 && r.http != 408) {
+                return if (finishIfCurrent(reqId)) "unknown" else "stale"
+            }
+            if (i < 3) delay(pauseMs(2000L * (i + 1)))
+        }
+        return if (isCurrent(reqId)) outcome else "stale"
     }
-
-    private fun finish() = store.remove(K_REQ, K_CRID, K_PHASE, K_CONSENT, K_NODE, K_PREV, K_PREV_AUTO, K_PENDING)
 
     /**
      * Одна попытка применения. begin → смена узла → проверка трафика через туннель → при неудаче возврат и отдельная проверка.
-     * Возвращает итог ("restored" | "kept_prev" | "unknown") или "stale" — сервер отказал начать (согласие устарело).
+     * Возвращает итог ("restored" | "kept_prev" | "unknown") или "stale" — сверить состояние без повтора команды.
      */
     suspend fun apply(reqId: String, consentId: String): String {
+        if (!isCurrent(reqId) || consentId.isBlank()) return "stale"
         val b = api.call("apply", JSONObject().put("id", reqId).put("consent_id", consentId))
-        if (!b.ok) { finish(); return "stale" }
-        val node = b.json?.optString("node").orEmpty()
+        currentCoroutineContext().ensureActive()
+        val node = (b.json?.opt("node") as? String).orEmpty()
+        if (!b.ok || node.isBlank()) return "stale"  // ответ мог потеряться; опрашиваем state, не повторяем apply
         val (prevGuid, prevAuto) = dev.selection()
-        store.put(K_PHASE, "applying"); store.put(K_CONSENT, consentId); store.put(K_NODE, node)
-        store.put(K_PREV, prevGuid.orEmpty()); store.put(K_PREV_AUTO, if (prevAuto) "1" else "0")
+        synchronized(requestLock) {
+            if (!isCurrent(reqId)) return "stale"
+            store.put(K_CONSENT, consentId); store.put(K_NODE, node)
+            store.put(K_PREV, prevGuid.orEmpty()); store.put(K_PREV_AUTO, if (prevAuto) "1" else "0")
+            store.put(K_PHASE, "applying")
+        }
         var newOk = false
         if (dev.selectByName(node) && dev.restartVpn()) newOk = verify()
         if (newOk) return report(reqId, consentId, ScSvoiNet.decide(true, false, false))
+        if (!isCurrent(reqId)) return "stale"
         dev.restoreSelection(prevGuid, prevAuto)
         val back = dev.restartVpn()
         val prevOk = back && verify()
@@ -235,15 +293,24 @@ class ScSvoiFlow(
         val pending = store.get(K_PENDING)
         if (pending.isNotEmpty()) {
             val p = pending.split("|")
-            if (p.size == 3) { store.remove(K_PENDING); return report(p[0], p[1], p[2]) }
+            if (p.size == 3 && isCurrent(p[0])) return report(p[0], p[1], p[2]).takeUnless { it == "stale" }
+            return null
         }
         if (store.get(K_PHASE) != "applying") return null
         val reqId = store.get(K_REQ); val consent = store.get(K_CONSENT); val node = store.get(K_NODE)
         val prev = store.get(K_PREV); val prevAuto = store.get(K_PREV_AUTO) == "1"
-        val st = state(reqId)
-        if (st != null && st.status != "applying") { finish(); return st.outcome }
+        if (reqId.isBlank() || consent.isBlank()) return null
+        val st = state(reqId) ?: return null
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent(reqId)) return null
+        if (st.status != "applying") {
+            if (st.status in setOf("open", "proposed", "accepted")) return null
+            return if (finishIfCurrent(reqId)) st.outcome else null
+        }
+        if (st.consentId.isNotBlank() && consent != st.consentId) return null
         val newOk = node.isNotEmpty() && dev.selectedName() == node && dev.running() && verify()
         if (newOk) return report(reqId, consent, "restored")
+        if (!isCurrent(reqId)) return null
         dev.restoreSelection(prev.ifEmpty { null }, prevAuto)
         val back = dev.restartVpn()
         return report(reqId, consent, ScSvoiNet.decide(false, back, back && verify()))
