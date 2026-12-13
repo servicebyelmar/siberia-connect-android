@@ -45,6 +45,19 @@ class ScMobileServersTest {
         assertEquals(listOf("kz"), result.ids)
     }
 
+    @Test fun onlyConfirmedAccessClearsAnExplicitRestriction() {
+        for (blocked in listOf("expired", "blocked", "device_limit", "no_account", "relogin", "device_locked", "rebind_available")) {
+            assertEquals(blocked, ScMobileServers.accessAfter("", blocked))
+            for (temporary in listOf(null, "", "error", "unknown")) {
+                assertEquals(blocked, ScMobileServers.accessAfter(blocked, temporary))
+                assertEquals("", ScMobileServers.accessAfter("", temporary))
+                assertEquals("active", ScMobileServers.accessAfter("active", temporary))
+            }
+            assertEquals("active", ScMobileServers.accessAfter(blocked, "active"))
+        }
+        assertEquals("relogin", ScMobileServers.accessAfter("expired", "relogin"))
+    }
+
     @Test fun delayedAutoSelectionRequiresSameGenerationCurrentModeAndFreshMembership() {
         val result = read("nl", "kz")
         assertTrue(result.canAutoSelect("kz", true, 5, 5))

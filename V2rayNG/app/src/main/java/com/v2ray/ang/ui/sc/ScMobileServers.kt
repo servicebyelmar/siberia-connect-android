@@ -8,6 +8,12 @@ internal object ScMobileServers {
             auto && generation == current && guid in ids
     }
 
+    /** A timeout or an error is not proof that a previous account refusal has been lifted. */
+    fun accessAfter(previous: String, reported: String?): String = when (reported) {
+        "active", "expired", "blocked", "device_limit", "no_account", "relogin", "device_locked", "rebind_available" -> reported
+        else -> previous
+    }
+
     fun read(ids: List<String>, config: (String) -> Node?): Snapshot {
         val usable = mutableListOf<String>()
         var refused = false

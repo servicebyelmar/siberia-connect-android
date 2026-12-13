@@ -350,13 +350,23 @@ function readStats(){
   else if(!S.since){ S.since=Date.now()-S.off; }
 }
 function confirmLive(){ loadServers(); if(S.act) S.live=S.act.guid; }
+function restricted(a){
+  return ['device_limit','blocked','device_locked','rebind_available','expired','no_account','key_rejected','relogin'].indexOf(a)!==-1;
+}
+function enforceAccess(){
+  if(restricted(S.acct)&&(S.state==='on'||S.switching)) setState('stopping');
+}
 function setState(st, err){
+  // A stale native success is not a new authorization. Wait for the stop acknowledgement.
+  if(S.state==='stopping'&&(st==='on'||st==='connecting')) return;
+  if(st==='on'&&restricted(S.acct)) st='stopping';
+  if(st==='stopping'){ S.switching=0; nat('disconnect'); }
   if(st==='off' && S.switching && Date.now()<S.switching) return;   // смена узла: клиент перезапускается, «На связи» остаётся на прежнем узле
   if(st==='on'||st==='error') S.switching=0;
   var was=S.state; S.state=st; S.err=(st==='error'?(err||'Не удалось подключиться. Попробуйте сменить локацию'):'');
   if(st==='connecting' && was!=='connecting'){ S.connAt=Date.now(); S._pl=0; }
   if(st==='on'){ readStats(); confirmLive(); }
-  else if(st==='off'||st==='error'){ S.since=0; S.live=null; }
+  else if(st==='off'||st==='error'||st==='stopping'){ S.since=0; S.live=null; }
   if(st==='error'&&was!=='error') setTimeout(function(){ autoSub('error'); },300);
   loadServers(); renderAll();
 }
@@ -374,10 +384,10 @@ function syncState(){
 /* ───────── главная ───────── */
 function renderHome(){
   var s=S.state, t=$('stTitle'); t.className='st '+(s==='on'?'on':s==='error'?'error':'');
-  t.textContent=s==='on'?'Подключено':s==='connecting'?(S.switching?'Переключаю узел…':'Подключение…'):s==='error'?'Ошибка подключения':'Отключено';
+  t.textContent=s==='on'?'Подключено':s==='stopping'?'Отключение…':s==='connecting'?(S.switching?'Переключаю узел…':'Подключение…'):s==='error'?'Ошибка подключения':'Отключено';
   tickTimer();
   var m=$('msg'); m.innerHTML = s==='error' ? esc(S.err)+(S.incident?'<small>Код обращения: '+esc(S.incident)+'</small>':'') : '';
-  var act=s==='on'?'Отключиться':s==='connecting'?'Отменить':s==='error'?'Повторить':'Подключиться';
+  var act=(s==='on'||s==='stopping')?'Отключиться':s==='connecting'?'Отменить':S.acct==='relogin'?'Войти':s==='error'?'Повторить':'Подключиться';
   $('cta').setAttribute('aria-label',act); $('cap').textContent=act;
   $('stage').setAttribute('data-s',s);
   var sr=$('srvRow'), live=(s==='on'||S.switching)?liveNode():null, h, label;
@@ -404,11 +414,11 @@ function renderHome(){
   sr.innerHTML=h+'<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>';
   sr.setAttribute('aria-label','Выбор сервера. '+label);
   var a=S.acct, nh='';
-  if(S.subLoad==='loading' && !S.nodes.length){
+  if(!restricted(a) && S.subLoad==='loading' && !S.nodes.length){
     nh='<div class="notice"><b>Загружаю подписку и список серверов…</b>Ключ принят. Это займёт несколько секунд — оставайтесь на экране, вводить ничего не нужно.</div>';
-  } else if(S.subLoad==='error' && !S.nodes.length){
+  } else if(!restricted(a) && S.subLoad==='error' && !S.nodes.length){
     nh='<div class="notice"><b>Не удалось загрузить серверы</b>'+esc(S.subErr||'Нет связи с сервером')+'. Ключ сохранён — вводить его заново не нужно.<div class="acts"><button class="btn small" type="button" data-a="retrySub">Повторить</button></div></div>';
-  } else if(nat('loggedIn')===false && !nat('hasSub')){
+  } else if(a==='relogin'||(nat('loggedIn')===false && !nat('hasSub'))){
     nh='<div class="notice"><b>Нужен вход</b>Войдите или введите ключ — без него подключиться нельзя.<div class="acts"><button class="btn small" type="button" data-a="redeem">Ввести ключ или код</button><button class="btn small ghost" type="button" data-a="cab-profile">Войти через кабинет</button></div></div>';
   } else if(a==='key_rejected'){
     nh='<div class="notice"><b>Сервер не принял ключ</b>Проверьте подписку и лимит устройств.<div class="acts"><button class="btn small" type="button" data-a="cab-support">Поддержка</button></div></div>';
@@ -430,7 +440,9 @@ function tickTimer(){
 }
 function onPower(){
   var n=Date.now(); if(n<S.lockUntil) return; S.lockUntil=n+900;
+  if(S.state==='stopping'){ nat('disconnect'); return; }
   if(S.state==='on'||S.state==='connecting'){ S.switching=0; nat('disconnect'); setState('off'); return; }
+  if(S.acct==='relogin'){ nat('redeemDialog'); return; }
   startConnect();
 }
 function startConnect(){ if(S.subLoad==='loading' && !S.nodes.length){ toast('Загружаю список серверов — одну секунду'); return; } S.err=''; nat('haptic'); setState('connecting'); nat('connect'); }
@@ -710,7 +722,7 @@ function onRow(k){
   }
 }
 function autoSub(why){
-  if(['device_limit','blocked','device_locked','rebind_available','expired','no_account','key_rejected'].indexOf(S.acct)!==-1) return;
+  if(restricted(S.acct)) return;
   var u=nat('subUrl'); if(!u) return;
   var last=0; try{ last=+localStorage.getItem('sc_sub_at')||0; }catch(e){}
   var gap=why==='error'?10*60000:6*3600000;
@@ -940,12 +952,14 @@ window.scNative=function(ev){
     case 'toast': if(ev.text) toast(ev.text); break;
     case 'pings': S.pingBusy=false; loadServers(); renderAll(); break;
     case 'incident': S.incident=ev.code||''; renderHome(); break;
-    case 'account': S.acct=ev.state||''; renderAll(); break;
+    case 'account':
+      if(ev.state==='active'||restricted(ev.state)||!restricted(S.acct)) S.acct=ev.state||'';
+      enforceAccess(); renderAll(); break;
     case 'subLoad': S.subLoad=ev.state||'idle'; S.subErr=ev.error||''; loadServers(); renderAll(); break;
     case 'sub':
-      if(ev.denied&&(!S.acct||S.acct==='active')) S.acct='key_rejected';
+      if(ev.denied&&!restricted(S.acct)) S.acct='key_rejected';
       else if(ev.ok&&S.acct==='key_rejected') S.acct='';
-      loadServers(); renderAll(); if(S.silentSub){ S.silentSub=false; break; } toast(ev.ok?'Подписка обновлена: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов'):(ev.error||'Не удалось обновить подписку')); break;
+      enforceAccess(); loadServers(); renderAll(); if(S.silentSub){ S.silentSub=false; break; } toast(ev.ok?'Подписка обновлена: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов'):(ev.error||'Не удалось обновить подписку')); break;
     case 'camo': S.camoBusy=false; loadServers(); renderAll();
       toast(ev.ok?'CAMO включён: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов')+' — выберите его в списке':(ev.need_sub?(ev.error||'CAMO доступен при активной подписке'):'Не удалось включить CAMO — попробуйте ещё раз')); break;
     case 'apps': if(appsState){ appsState.loading=false; if(ev.error) appsState.error=ev.error; else { appsState.on=!!ev.on; appsState.list=ev.list||[]; } renderApps(); } break;
@@ -1039,6 +1053,7 @@ window.addEventListener('pageshow',resume);
 
 setInterval(function(){
   tickTimer();
+  if(S.state==='stopping'){ syncState(); return; }
   if(S.switching&&Date.now()>S.switching){ S.switching=0; syncState(); }
   if(S.state==='connecting'){
     var el=Date.now()-S.connAt;
@@ -1061,7 +1076,7 @@ window.__ice={level:level,bars:bars,S:S};   // для проверок на ст
   loadServers();
   var v=nat('vpnState'); if(v===undefined){ var r=nat('isRunning'); v=r?'on':'off'; }
   S.state=v||'off'; if(S.state==='connecting') S.connAt=Date.now(); if(S.state==='on'){ readStats(); confirmLive(); }
-  renderAll(); nat('pingAll'); S.pingAt=Date.now(); setTimeout(syncState,900);
+  enforceAccess(); renderAll(); nat('pingAll'); S.pingAt=Date.now(); setTimeout(syncState,900);
   if(S.state==='off') setTimeout(function(){ if(S.state==='off') autoSub('start'); },2500);
   setTimeout(nyCheck,600);
   setTimeout(ask,1200); setInterval(function(){ if(!document.hidden) ask(); },300000);

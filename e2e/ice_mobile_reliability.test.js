@@ -164,6 +164,67 @@ test('no account session: plans action delegates to the existing cabinet entry',
   await p.locator('[data-a="cab-plans"]:visible').tap();
   assert.deepEqual(await calls(p),['cab:plans']);
 });
+
+test('relogin gives a new login action and no background update', {account:'relogin',hasKey:true}, async p=>{
+  await p.clock.runFor(2800);
+  assert.deepEqual(await calls(p),[]);
+  assert.match(await text(p,'notice'),/Войти|Войдите|Вход/);
+  assert.equal(await p.locator('#cta').getAttribute('aria-label'),'Войти');
+  await p.locator('#cta').tap();
+  assert.deepEqual(await calls(p),['redeem']);
+});
+test('expiry while connected suppresses stale active status and stops the connection', {state:'on',hasKey:true}, async p=>{
+  await event(p,{type:'account',state:'expired'});
+  await event(p,{type:'state',state:'on'});
+  await p.clock.runFor(1100);
+  assert.notEqual(await text(p,'stTitle'),'Подключено');
+  assert.match(await text(p,'notice'),/Подписка закончилась/);
+  assert.ok((await calls(p)).includes('disconnect'));
+});
+test('refused refresh while connected does not show both denial and success', {state:'on',hasKey:true}, async p=>{
+  await p.evaluate(()=>{window.mock.nodes=[];});
+  await event(p,{type:'subLoad',state:'error',error:'temporary'});
+  await event(p,{type:'sub',ok:false,denied:true});
+  await p.clock.runFor(1100);
+  assert.notEqual(await text(p,'stTitle'),'Подключено');
+  assert.match(await text(p,'notice'),/Сервер не принял ключ/);
+  assert.ok((await calls(p)).includes('disconnect'));
+});
+test('late on, transient error and resume cannot override an explicit device restriction', {state:'on',hasKey:true}, async p=>{
+  await event(p,{type:'account',state:'device_limit'});
+  await event(p,{type:'account',state:'error'});
+  await event(p,{type:'state',state:'connecting'});
+  await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await p.clock.runFor(2700);
+  assert.equal(await text(p,'stTitle'),'Отключение…');
+  assert.match(await text(p,'notice'),/лимит устройств/);
+  assert.deepEqual(await calls(p),['disconnect']);
+  await p.evaluate(()=>{window.mock.state='off';});
+  await p.clock.runFor(1200);
+  assert.equal(await text(p,'stTitle'),'Отключено');
+  await event(p,{type:'account',state:'active'});
+  await event(p,{type:'state',state:'on'});
+  assert.equal(await text(p,'stTitle'),'Подключено');
+  assert.equal(await text(p,'notice'),'');
+});
+test('reopening with a restricted account never renders success from a stale on flag', {account:'expired',state:'on'}, async p=>{
+  assert.equal(await text(p,'stTitle'),'Отключение…');
+  await p.clock.runFor(2100);
+  assert.deepEqual(await calls(p),['disconnect']);
+  assert.equal(await text(p,'timer'),'');
+});
+test('denial after a temporary account error wins over the previous running flag', {account:'error',state:'on'}, async p=>{
+  await event(p,{type:'sub',ok:false,denied:true});
+  assert.equal(await text(p,'stTitle'),'Отключение…');
+  assert.match(await text(p,'notice'),/Сервер не принял ключ/);
+  assert.deepEqual(await calls(p),['disconnect']);
+});
+test('active account survives a 503 without disconnect', {state:'on',hasKey:true}, async p=>{
+  await event(p,{type:'sub',ok:false,error:'503'});
+  await p.clock.runFor(1100);
+  assert.equal(await text(p,'stTitle'),'Подключено');
+  assert.deepEqual(await calls(p),[]);
+});
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
   let failed=0;

@@ -247,11 +247,15 @@ class ScActivity : ComponentActivity() {
     private val secure by lazy { ScSecureStore.prefs(this) }
     private val account by lazy { ScAccount(secure) { devId() } }
 
+    // Retain an explicit restriction for this login across a transient status failure.
+    @Volatile private var mobileAccountState = ""
+
     private val activation =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             val link = r.data?.getStringExtra(ScActivationActivity.EXTRA_LINK)
             // 1.2.6: вход выполнен и без ссылки (подписка не активна) — статус покажет причину
             if (r.resultCode == RESULT_OK) {
+                mobileAccountState = ""
                 lifecycleScope.launch(Dispatchers.IO) {
                     // key_flow_v1: ключ принят — запоминаем ссылку подписки ДО загрузки (чтобы сбой сети не потерял ввод), показываем статус
                     // «Загружаю…», при сбое — «Повторить» без повторного ввода ключа; серверы появляются сами, без перезапуска
@@ -282,6 +286,9 @@ class ScActivity : ComponentActivity() {
         return if (r.optBoolean("ok")) {
             secure.edit().remove(PENDING_SUB).apply()
             setSubLoad("idle"); emit(r); true
+        } else if (r.optBoolean("denied")) {
+            secure.edit().remove(PENDING_SUB).apply()
+            setSubLoad("idle"); emit(r); false
         } else {
             setSubLoad("error", r.optString("error").ifEmpty { "Не удалось загрузить список серверов" }); false
         }
@@ -523,7 +530,10 @@ class ScActivity : ComponentActivity() {
             val start = dlUrl(intent) ?: startUrl()
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching {
-                    if (account.autoRegister()) applyActiveLink(account.last)
+                    if (account.autoRegister()) {
+                        mobileAccountState = ScMobileServers.accessAfter("", account.last?.optString("state"))
+                        applyActiveLink(account.last)
+                    }
                 }
                 runOnUiThread { loadHome(start) }
             }
@@ -751,6 +761,7 @@ class ScActivity : ComponentActivity() {
                 // на странице вошли сами (новый токен, которого мы не видели)
                 pageTok.isNotEmpty() -> {
                     account.adopt(pageTok)
+                    if (account.token != nat) mobileAccountState = ""
                     secure.edit().putString("tok_seen", pageTok).apply()
                 }
                 nat.isNotEmpty() -> {
@@ -786,6 +797,7 @@ class ScActivity : ComponentActivity() {
      * страница очищается (localStorage, cookie, история), кабинет открывается заново на экране входа.
      */
     private fun fullLogout(reason: String) {
+        mobileAccountState = ""
         connectGen++
         if (preparing) cancelFlow = true
         lifecycleScope.launch(Dispatchers.IO) {
@@ -826,21 +838,29 @@ class ScActivity : ComponentActivity() {
                         ScTelemetry.report(this@ScActivity, ScTelemetryGate.DEVICE_LOCKED, ScTelemetry.locationOf(MmkvManager.getSelectServer()))
                     }
                     val msg = if (out != ScAccount.Outcome.REVOKED) "Ключ привязан к другому устройству" else "Ключ больше не действует — введи код активации"
-                    emit(JSONObject().put("type", "account").put("state", if (out != ScAccount.Outcome.REVOKED) "device_locked" else "no_account").put("message", msg))
+                    val state = when (out) {
+                        ScAccount.Outcome.REVOKED -> "no_account"
+                        ScAccount.Outcome.REBIND -> "rebind_available"
+                        else -> "device_locked"
+                    }
+                    if (out != ScAccount.Outcome.REVOKED) mobileAccountState = state
+                    emit(JSONObject().put("type", "account").put("state", state).put("message", msg))
                     emit(JSONObject().put("type", "state").put("state", "error").put("error", msg))
                     openActivation()      // при блокировке экран сам покажет таймер
                 } else if (st == null && account.token.isEmpty() && !hasSubNow()) {
                     go = false
                     emit(JSONObject().put("type", "state").put("state", "off"))
                     openActivation()
-                } else if (st != null) {
-                    val state = st.optString("state")
-                    if (state in ScAccount.BAD_STATES) {
+                } else {
+                    val reported = st?.optString("state")
+                    val state = ScMobileServers.accessAfter(mobileAccountState, reported)
+                    mobileAccountState = state
+                    if (state.isNotEmpty() && state != "active") {
                         go = false
-                        val msg = st.optString("message").ifEmpty { "Нет активной подписки" }
+                        val msg = st?.optString("message").orEmpty().ifEmpty { "Нет активной подписки" }
                         emit(JSONObject().put("type", "account").put("state", state).put("message", msg))
                         emit(JSONObject().put("type", "state").put("state", "error").put("error", msg))
-                    } else if (state == "active") {
+                    } else if (reported == "active") {
                         emit(JSONObject().put("type", "account").put("state", state))
                         runCatching { applyActiveLink(st) }
                     }
@@ -1683,7 +1703,7 @@ class ScActivity : ComponentActivity() {
         @JavascriptInterface
         fun account(): String {
             if (!bridgeOk()) return ""
-            val state = this@ScActivity.account.last?.optString("state").orEmpty()
+            val state = mobileAccountState
             return if ((state.isEmpty() || state == "active") && mobileServers().denied) "key_rejected" else state
         }
 
