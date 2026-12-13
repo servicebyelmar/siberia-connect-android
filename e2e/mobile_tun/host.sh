@@ -31,11 +31,11 @@ echo '2efdf731b1ed624eb1cb0d5a4d0aa95c0672e89f9702226d1ba2dc90308630b6  V2rayNG/
 (
     cd V2rayNG
     printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-    bash gradlew --no-daemon :app:assemblePlaystoreMobileRelease -PABI_FILTERS=x86_64 \
+    bash gradlew --no-daemon :app:lintVitalPlaystoreMobileRelease :app:assemblePlaystoreMobileDebug -PABI_FILTERS=x86_64 \
         -PscNetRules=false -PscE2eNet=false -PscE2eHooks=false
 )
 shopt -s globstar nullglob
-apks=(V2rayNG/app/build/outputs/apk/**/release/SiberiaConnect_*_x86_64.apk)
+apks=(V2rayNG/app/build/outputs/apk/**/debug/SiberiaConnect_*_x86_64.apk)
 [[ "${#apks[@]}" -eq 1 ]]
 cp "${apks[0]}" mobile-input.apk
 mkdir classes observer

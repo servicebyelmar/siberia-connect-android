@@ -21,7 +21,7 @@ NETWORK="""<network-security-config>
 </network-security-config>"""
 OVERLAY="""<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>
-    <application android:testOnly="true" android:debuggable="true" android:usesCleartextTraffic="false"
+    <application android:testOnly="true" android:usesCleartextTraffic="false"
         tools:replace="android:usesCleartextTraffic" />
 </manifest>"""
 
@@ -68,10 +68,15 @@ def stage(src, out):
     res=app/"src/main/res"
     mobile=base/"ui/sc"
     require(hashlib.sha256((app/"src/icetest/assets/ice/index.html").read_bytes()).hexdigest()==ICE, "unreviewed ICE UI")
-    replace(app/"build.gradle.kts", [('applicationId = "com.siberiaconnect.vpn"','applicationId = "com.siberiaconnect.vpn.qatun"')])
-    variant=app/"src/playstoreMobileRelease"
-    variant.mkdir()
-    (variant/"AndroidManifest.xml").write_text(OVERLAY)
+    replace(app/"build.gradle.kts", [
+        ('applicationId = "com.siberiaconnect.vpn"','applicationId = "com.siberiaconnect.vpn.qatun"'),
+        ('    buildTypes {','    buildTypes {\n        getByName("debug") { signingConfig = null }')])
+    # Let AGP choose the debug flag. The same test-only manifest goes through release lint and debug packaging.
+    for build_type in ("Release","Debug"):
+        variant=app/("src/playstoreMobile"+build_type)
+        variant.mkdir()
+        (variant/"AndroidManifest.xml").write_text(OVERLAY)
+        ET.parse(variant/"AndroidManifest.xml")
     (res/"raw").mkdir(exist_ok=True)
     shutil.copyfile(out/"tls/ca.pem",res/"raw/qa_ca.pem")
     (res/"xml/network_security_config.xml").write_text(NETWORK)
@@ -96,7 +101,7 @@ def stage(src, out):
     wrapper=out/"V2rayNG/gradle/wrapper/gradle-wrapper.properties"
     with wrapper.open("a") as f:
         f.write("\ndistributionSha256Sum=21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607\n")
-    for item in (variant/"AndroidManifest.xml",res/"xml/network_security_config.xml",res/"values/strings.xml"):
+    for item in (res/"xml/network_security_config.xml",res/"values/strings.xml"):
         ET.parse(item)
     for entry in ("ScMobileServers.kt","ScAccount.kt","ScWebPolicy.kt"):
         f=mobile/entry

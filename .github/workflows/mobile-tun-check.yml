@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.event.created == true && github.repository == 'servicebyelmar/siberia-connect-android' && github.ref == 'refs/heads/qa/android-mobile-tun-9706e8fd'
+    if: github.event.created == false && github.event.forced == false && github.event.before == '28644225c0fed9a880027f3b63ac7403d9b78c2b' && github.repository == 'servicebyelmar/siberia-connect-android' && github.ref == 'refs/heads/qa/android-mobile-tun-9706e8fd'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C qa-kit rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C qa-kit rev-parse HEAD:e2e/mobile_tun)" = 8ec590149d5ae5d56c31c0581656df749955175f
+          test "$(git -C qa-kit rev-parse HEAD:e2e/mobile_tun)" = 4a7e6e8bf2a478cd2aeaf0846b7c4a7e2704a42a
           test -z "$(git -C qa-kit status --porcelain --untracked-files=all -- e2e/mobile_tun)"
           cd qa-kit/e2e/mobile_tun
           python3 -B test_runtime.py
@@ -87,6 +87,6 @@ jobs:
           SC_RUNNER: ${{ runner.environment }}
         run: |
           set -euo pipefail
-          test "$(git -C qa-kit rev-parse HEAD:e2e/mobile_tun)" = 8ec590149d5ae5d56c31c0581656df749955175f
+          test "$(git -C qa-kit rev-parse HEAD:e2e/mobile_tun)" = 4a7e6e8bf2a478cd2aeaf0846b7c4a7e2704a42a
           test -z "$(git -C qa-kit status --porcelain --untracked-files=all -- e2e/mobile_tun)"
           bash qa-kit/e2e/mobile_tun/host.sh "$GITHUB_WORKSPACE"

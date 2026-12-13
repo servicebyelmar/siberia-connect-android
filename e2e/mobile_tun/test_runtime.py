@@ -143,6 +143,19 @@ echo sc-mobile-isolated
         self.assertEqual(inner.count("guard.py"),2)
         self.assertEqual(len(ICE),64)
 
+    def test_android_gradle_owns_the_debug_flag(self):
+        host=Path("host.sh").read_text()
+        staging=Path("stage.py").read_text()
+        self.assertNotIn("android:debuggable",OVERLAY)
+        self.assertIn('android:testOnly="true"',OVERLAY)
+        self.assertIn('getByName("debug") { signingConfig = null }',staging)
+        self.assertIn('for build_type in ("Release","Debug")',staging)
+        self.assertIn(":app:lintVitalPlaystoreMobileRelease :app:assemblePlaystoreMobileDebug",host)
+        self.assertIn("apk/**/debug/SiberiaConnect_",host)
+        self.assertNotIn("assemblePlaystoreMobileRelease",host)
+        self.assertNotIn("-x lint",host)
+        self.assertNotIn("abortOnError",staging)
+
     def test_namespace_success(self):
         validate_net(**sample())
 
