@@ -81,7 +81,26 @@ def dump():
         return []
     return [{"text": n.get("text", ""), "focused": n.get("focused") == "true",
              "package": n.get("package", ""), "id": n.get("resource-id", ""),
-             "enabled": n.get("enabled") == "true"} for n in root.iter("node")]
+             "bounds": n.get("bounds", ""), "enabled": n.get("enabled") == "true"} for n in root.iter("node")]
+
+
+def choices_fit(first, second):
+    """Проверяем именно начальное положение до движения фокуса. Отсечённый нижний край не проходит."""
+    sizes = re.findall(r"(?:Physical|Override) size: (\d+)x(\d+)", adb("shell", "wm", "size"))
+    if not sizes:
+        return False
+    width, height = map(int, sizes[-1])
+    buttons = {n["text"]: n for n in dump() if n["package"] == PKG and n["enabled"]}
+    if not all(t in buttons for t in (first, second)) or not buttons[first]["focused"]:
+        return False
+    for label in (first, second):
+        coords = [int(x) for x in re.findall(r"-?\d+", buttons[label]["bounds"])]
+        if len(coords) != 4:
+            return False
+        x1, y1, x2, y2 = coords
+        if not (0 < x1 < x2 < width and 0 < y1 < y2 < height):
+            return False
+    return True
 
 
 def texts():
@@ -252,6 +271,7 @@ def main():
     c0 = len(ctl_lines())
     click("Попросить помощи")
     check("экран подтверждения запроса: получатель и состав данных", wait_text("Получатель", 15))
+    check("до движения пульта видны обе кнопки запроса", choices_fit("Отправить", "Назад"))
     shot("04_help_confirm")
     click("Отправить")
     rid = wait_request()
@@ -272,6 +292,7 @@ def main():
     p = helper("propose", {"id": rid, "node": target})
     check("помощник предложил другой узел", p.get("ok"), f"«{target}»")
     check("ТВ показывает «Антон предлагает переключить VPN на …»", wait_text(f"Антон предлагает переключить VPN на «{target}»", 30))
+    check("обе кнопки предложения видны до прокрутки", choices_fit("Переключить", "Отклонить"))
     shot("06_proposal_on_tv")
     c1 = len(ctl_lines())
     click("Переключить")
@@ -301,6 +322,12 @@ def main():
     helper("propose", {"id": rid2, "node": cur})
     wait_text(f"предлагает переключить VPN на «{cur}»", 30)
     shot("08_second_proposal")
+    if not check("с пульта доступен отказ", focus_to("Отклонить")):
+        return
+    time.sleep(7)
+    if not check("опрос не сбросил фокус с отказа", any(
+            n["package"] == PKG and n["enabled"] and n["focused"] and n["text"] == "Отклонить" for n in dump())):
+        return
     click("Отклонить")
     check("ТВ: «Вы отклонили предложение. Ничего не менялось.»", wait_text("Ничего не менялось", 30))
     shot("09_declined")
@@ -328,6 +355,35 @@ def main():
     click("Отменить запрос")
     check("контрольный запрос закрыт с пульта", wait_text("Попросить помощи", 30)
           and helper("req", {"id": rid3})["request"]["status"] == "cancelled")
+    # Подтверждаем четвёртое предложение. «Назад» во время применения закрывает только экран.
+    click("Попросить помощи")
+    click("Отправить")
+    rid4 = wait_request()
+    if not check("запрос на проверку «Назад» отдельный", bool(rid4) and rid4 not in (rid, rid2, rid3)):
+        return
+    if not check("обратное предложение получено", helper("propose", {"id": rid4, "node": cur}).get("ok")
+                 and wait_text(f"предлагает переключить VPN на «{cur}»", 30)):
+        return
+    start = len(ctl_lines())
+    click("Переключить")
+    end = time.monotonic() + 5
+    status = None
+    while time.monotonic() < end:
+        status = helper("req", {"id": rid4})["request"]["status"]
+        if status in ("applying", "done"):
+            break
+        time.sleep(0.1)
+    if not check("перед «Назад» операция действительно началась", status == "applying"):
+        return
+    key("KEYCODE_BACK")
+    if not check("экран закрыт, операция завершилась на главном экране", wait_text("Попросить помощи", 120)):
+        return
+    result = helper("req", {"id": rid4})["request"]
+    check("«Назад» не прервал отчёт помощнику", result["status"] == "done" and result["outcome"] == "restored")
+    log_tail = [x for x in ctl_lines()[start:] if x != "127.0.0.1"]
+    check("после «Назад» трафик пошёл через подтверждённый узел", bool(log_tail) and log_tail[-1] == NODE_SRC[cur])
+    screen = texts()
+    check("результат виден без возврата к диалогу", "Соединение восстановлено" in screen and "Готово" not in screen)
     log("метрики:", json.dumps(http("/test/metrics"), ensure_ascii=False))
 
 

@@ -99,12 +99,18 @@ interface ScSvoiDevice {
 interface ScSvoiStore {
     fun get(k: String): String
     fun put(k: String, v: String)
+    fun putAll(values: Map<String, String>) { values.forEach { (k, v) -> put(k, v) } }
     fun remove(vararg k: String)
 }
 
 class ScSvoiPrefsStore(private val p: SharedPreferences) : ScSvoiStore {
     override fun get(k: String) = p.getString(k, "").orEmpty()
     override fun put(k: String, v: String) { p.edit().putString(k, v).apply() }
+    override fun putAll(values: Map<String, String>) {
+        val editor = p.edit()
+        values.forEach { (k, v) -> editor.putString(k, v) }
+        editor.apply()
+    }
     override fun remove(vararg k: String) { p.edit().also { e -> k.forEach { e.remove(it) } }.apply() }
 }
 
@@ -154,6 +160,10 @@ class ScSvoiFlow(
     )
 
     fun activeRequestId(): String = store.get(K_REQ)
+
+    fun reportPending() = store.get(K_PENDING).isNotBlank()
+
+    fun needsRecovery() = activeRequestId().isNotBlank() && (reportPending() || store.get(K_PHASE) == "applying")
 
     private fun isCurrent(id: String) = id.isNotBlank() && id == activeRequestId()
 
@@ -207,6 +217,9 @@ class ScSvoiFlow(
             if (q.optString("status") !in setOf("open", "proposed", "accepted", "applying", "done",
                     "declined", "cancelled", "expired", "revoked")) return null
         }
+        // Явное отключение команд важнее ещё не закрытого предложения. Неполный ответ не равен отзыву.
+        if (q?.optString("status") in setOf("open", "proposed", "accepted", "applying") &&
+            (j.opt("active") !is Boolean || j.opt("enabled") !is Boolean)) return null
         return St(r.http, q?.optString("status").orEmpty(), q?.optString("node").orEmpty(), q?.optString("helper").orEmpty(),
             q?.optString("prop_id").orEmpty(), q?.optString("consent_id").orEmpty(), q?.optBoolean("recheck") == true,
             q?.optString("outcome")?.takeIf { it.isNotEmpty() && it != "null" }, q?.optInt("expires_in") ?: 0,
@@ -278,9 +291,9 @@ class ScSvoiFlow(
         val (prevGuid, prevAuto) = dev.selection()
         synchronized(requestLock) {
             if (!isCurrent(reqId)) return "stale"
-            store.put(K_CONSENT, consentId); store.put(K_NODE, node)
-            store.put(K_PREV, prevGuid.orEmpty()); store.put(K_PREV_AUTO, if (prevAuto) "1" else "0")
-            store.put(K_PHASE, "applying")
+            // Фаза и выбор для возврата должны пережить пересоздание экрана одним снимком.
+            store.putAll(mapOf(K_CONSENT to consentId, K_NODE to node, K_PREV to prevGuid.orEmpty(),
+                K_PREV_AUTO to (if (prevAuto) "1" else "0"), K_PHASE to "applying"))
         }
         var newOk = false
         if (dev.selectByName(node) && dev.restartVpn()) newOk = verify()
@@ -314,6 +327,7 @@ class ScSvoiFlow(
             if (st.status in setOf("open", "proposed", "accepted")) return null
             return if (finishIfCurrent(reqId)) st.outcome else null
         }
+        if (!st.enabled || !st.active) return if (finishIfCurrent(reqId)) "closed" else null
         if (st.consentId.isNotBlank() && consent != st.consentId) return null
         val newOk = node.isNotEmpty() && dev.selectedName() == node && dev.running() && verify()
         if (newOk) return report(reqId, consent, "restored")
