@@ -1,0 +1,135 @@
+name: Mobile QA - offline unsigned APK (ecdce912)
+
+on:
+  push:
+    branches: ['qa/android-mobile-ecdce912']
+    paths: ['.github/workflows/mobile-staging-check.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'servicebyelmar/siberia-connect-android' && github.ref == 'refs/heads/qa/android-mobile-ecdce912'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the exact reviewed mobile source, not the triggering branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ecdce9125ebccf8a007abb04c15f7b0d963c667e
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Verify source and dependency pins
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ecdce9125ebccf8a007abb04c15f7b0d963c667e
+          test "$(git rev-parse 'HEAD^{tree}')" = 2c53ef08978239b779f2195e39f415f656e729b3
+          test "$(git -C AndroidLibXrayLite rev-parse HEAD)" = 2ffe5f794a32ba15b122e177b5acffc6f11c4959
+          test "$(git -C hev-socks5-tunnel rev-parse HEAD)" = c5584feca8f6df70ee53eb2879e034b849a3d15a
+          echo '67d9cfd9e2ae3d060cc9f9e740210a05124bde4292e3323598d4aa2cfd2841a6  V2rayNG/app/src/icetest/assets/ice/index.html' | sha256sum -c -
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: camo/go.mod
+          cache: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          accept-android-sdk-licenses: false
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools ndk;30.0.16248370'
+
+      - name: Prepare standard native build dependencies (all four ABIs)
+        run: |
+          set -euo pipefail
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          test -x "$NDK_HOME/ndk-build"
+          test -d "$ANDROID_HOME/platforms/android-37.0"
+          if [[ ! -d "$ANDROID_HOME/platforms/android-37" ]]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          bash compile-hevtun.sh
+          cp -r libs V2rayNG/app/
+          bash compile-camo.sh
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.10.31/libv2ray.aar \
+            -o V2rayNG/app/libs/libv2ray.aar
+          echo '2efdf731b1ed624eb1cb0d5a4d0aa95c0672e89f9702226d1ba2dc90308630b6  V2rayNG/app/libs/libv2ray.aar' | sha256sum -c -
+
+      - name: Run existing mobile unit tests with the original code and synthetic inputs
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          printf '\ndistributionSha256Sum=21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607\n' >> gradle/wrapper/gradle-wrapper.properties
+          bash gradlew --no-daemon :app:testPlaystoreMobileDebugUnitTest --tests 'com.v2ray.ang.ui.sc.*'
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in Path("app/build/test-results/testPlaystoreMobileDebugUnitTest").glob("TEST-*.xml")]
+          cases = [tc for s in suites for tc in s.iter("testcase")]
+          assert len(cases) >= 89 and all(tc.find(k) is None for tc in cases for k in ("skipped", "failure", "error"))
+          assert sum(tc.get("classname", "").endswith(".ScMobileServersTest") for tc in cases) == 6
+          msg = f"{len(cases)} mobile tests passed, including 6 server-list cases"
+          print("::notice::" + msg)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(msg, file=out)
+          PY
+
+      - name: Assemble an unsigned, network-disabled QA package only on this runner
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          sed -i 's/applicationId = "com\.siberiaconnect\.vpn"/applicationId = "com.siberiaconnect.vpn.qa"/' app/build.gradle.kts
+          mkdir app/src/playstoreMobileRelease
+          cat > app/src/playstoreMobileRelease/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+              <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>
+          </manifest>
+          XML
+          bash gradlew --no-daemon :app:assemblePlaystoreMobileRelease \
+            -PscNetRules=false -PscE2eNet=false -PscE2eHooks=false
+
+      - name: Verify manifest, no signing, embedded UI and native payload; do not install or upload
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          candidates=(app/build/outputs/apk/**/release/SiberiaConnect_*_universal.apk)
+          test "${#candidates[@]}" -eq 1
+          apk="${candidates[0]}"
+          apkanalyzer manifest print "$apk" > "$RUNNER_TEMP/qa-manifest.xml"
+          if "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk" > "$RUNNER_TEMP/verify.txt" 2>&1; then
+            echo '::error::Unexpectedly signed APK'; exit 1
+          fi
+          grep -q 'DOES NOT VERIFY' "$RUNNER_TEMP/verify.txt"
+          python3 - "$apk" "$RUNNER_TEMP/qa-manifest.xml" <<'PY'
+          import hashlib, os, sys, zipfile, xml.etree.ElementTree as ET
+          from pathlib import Path
+          apk, manifest = Path(sys.argv[1]), ET.parse(sys.argv[2]).getroot()
+          assert manifest.get("package") == "com.siberiaconnect.vpn.qa"
+          permissions = {e.attrib.get("{http://schemas.android.com/apk/res/android}name") for e in manifest if e.tag.startswith("uses-permission")}
+          assert permissions and not permissions.intersection({"android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"})
+          with zipfile.ZipFile(apk) as z:
+              assert not any(n.upper().endswith((".RSA", ".DSA", ".EC", ".SF")) for n in z.namelist() if n.startswith("META-INF/"))
+              assert z.read("assets/ice/index.html") == Path("app/src/icetest/assets/ice/index.html").read_bytes()
+              for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
+                  for lib in ("libhev-socks5-tunnel.so", "libhevsockstun.so", "libcamo.so"):
+                      assert z.getinfo(f"lib/{abi}/{lib}").file_size > 0
+          data = apk.read_bytes()
+          assert b"APK Sig Block 42" not in data
+          msg = "ecdce912: unsigned offline QA APK, UI matches and four ABIs verified; SHA-256 " + hashlib.sha256(data).hexdigest()
+          print("::notice::" + msg)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(msg, file=out)
+          PY
