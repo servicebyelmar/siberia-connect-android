@@ -53,6 +53,21 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Prepare disposable Android TV 34 image and KVM
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager --install 'emulator' 'system-images;android-34;android-tv;x86' --channel=0
+          avdmanager create avd -n svoi -k 'system-images;android-34;android-tv;x86' --device tv_1080p \
+            -p "$ANDROID_AVD_HOME/svoi.avd" <<< no
+          test -s "$ANDROID_AVD_HOME/svoi.ini"
+          test -s "$ANDROID_AVD_HOME/svoi.avd/config.ini"
+          printf 'hw.cpu.ncore=2\nhw.ramSize=3072M\n' >> "$ANDROID_AVD_HOME/svoi.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx svoi
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+
       - name: Unit tests (Svoi + endpoints)
         run: |
           cd ${{ github.workspace }}/V2rayNG
@@ -83,14 +98,6 @@ jobs:
           echo 'b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  x.zip' | sha256sum -c -
           unzip -oq x.zip xray
           chmod +x xray
-
-      - name: Prepare disposable Android TV 34 image and KVM
-        run: |
-          sdkmanager --install 'emulator' 'system-images;android-34;android-tv;x86' --channel=0
-          echo no | avdmanager create avd --name svoi --package 'system-images;android-34;android-tv;x86' --device tv_1080p
-          printf 'hw.cpu.ncore=2\nhw.ramSize=3072M\n' >> "$HOME/.android/avd/svoi.avd/config.ini"
-          sudo chgrp "$(id -gn)" /dev/kvm
-          sudo chmod 0660 /dev/kvm
 
       - name: Run stock TV emulator and fixtures in a loopback-only Linux network namespace
         env:
