@@ -1,0 +1,92 @@
+name: Mobile QA - disposable local TUN diagnostic (9706e8fd)
+
+on:
+  push:
+    branches: ['qa/android-mobile-tun-9706e8fd']
+    paths: ['.github/workflows/mobile-tun-check.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event.created == true && github.repository == 'servicebyelmar/siberia-connect-android' && github.ref == 'refs/heads/qa/android-mobile-tun-9706e8fd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the exact reviewed mobile source, not the triggering branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 9706e8fd843211db7c12b7523631e07ed669af59
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Verify source and dependency pins
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9706e8fd843211db7c12b7523631e07ed669af59
+          test "$(git rev-parse 'HEAD^{tree}')" = 5bb0d749d80badd7e882c982152ad44729de979d
+          test "$(git -C AndroidLibXrayLite rev-parse HEAD)" = 2ffe5f794a32ba15b122e177b5acffc6f11c4959
+          test "$(git -C hev-socks5-tunnel rev-parse HEAD)" = c5584feca8f6df70ee53eb2879e034b849a3d15a
+          echo '80e06d8418de2ffd243d3ab3b8b86639a77ae95106681f6d796c0a696abde7ee  V2rayNG/app/src/icetest/assets/ice/index.html' | sha256sum -c -
+
+      - name: Check out the QA harness separately from the application source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: qa-kit
+          persist-credentials: false
+          sparse-checkout: e2e/mobile_tun
+
+      - name: Verify the QA tree and run local guard tests before preparing dependencies
+        run: |
+          set -euo pipefail
+          test "$(git -C qa-kit rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C qa-kit rev-parse HEAD:e2e/mobile_tun)" = 8ec590149d5ae5d56c31c0581656df749955175f
+          test -z "$(git -C qa-kit status --porcelain --untracked-files=all -- e2e/mobile_tun)"
+          cd qa-kit/e2e/mobile_tun
+          python3 -B test_runtime.py
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: camo/go.mod
+          cache: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          accept-android-sdk-licenses: false
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools ndk;30.0.16248370'
+
+      - name: Prepare standard native build dependencies (all four ABIs)
+        run: |
+          set -euo pipefail
+          export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          test -x "$NDK_HOME/ndk-build"
+          test -d "$ANDROID_HOME/platforms/android-37.0"
+          if [[ ! -d "$ANDROID_HOME/platforms/android-37" ]]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          bash compile-hevtun.sh
+          cp -r libs V2rayNG/app/
+          bash compile-camo.sh
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+            https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.10.31/libv2ray.aar \
+            -o V2rayNG/app/libs/libv2ray.aar
+          echo '2efdf731b1ed624eb1cb0d5a4d0aa95c0672e89f9702226d1ba2dc90308630b6  V2rayNG/app/libs/libv2ray.aar' | sha256sum -c -
+
+      - name: Assemble two throwaway QA packages and test the mobile path in a loopback-only namespace
+        env:
+          SC_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$(git -C qa-kit rev-parse HEAD:e2e/mobile_tun)" = 8ec590149d5ae5d56c31c0581656df749955175f
+          test -z "$(git -C qa-kit status --porcelain --untracked-files=all -- e2e/mobile_tun)"
+          bash qa-kit/e2e/mobile_tun/host.sh "$GITHUB_WORKSPACE"

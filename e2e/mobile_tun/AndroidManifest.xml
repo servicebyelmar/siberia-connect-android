@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.example.scqatun.observer" android:versionCode="1" android:versionName="qa">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:label="SC QA Observer" android:testOnly="true" android:allowBackup="false" android:debuggable="true">
+        <activity android:name=".Probe" android:exported="true"/>
+    </application>
+</manifest>
