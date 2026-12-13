@@ -105,7 +105,12 @@ h2{font-size:1rem;font-weight:700;color:var(--mut);margin:1.5rem 0 .5rem}
 .auto .row{border-top:0}
 .nodes{display:none;background:rgba(255,255,255,.02)}
 .grp.open .nodes{display:block}
-.grp.open>.row .chev{transform:rotate(90deg)}
+.grp{border-top:1px solid var(--line)}
+.grp:first-child{border-top:0}
+.grp-main{display:flex;align-items:stretch}
+.grp-main>.row{flex:1;min-width:0;padding-right:.5rem}
+.grp-toggle{display:grid;place-items:center;min-width:2.75rem;color:var(--ice)}
+.grp.open .grp-toggle .chev{transform:rotate(90deg)}
 .nodes .row{padding-left:calc(var(--gut) + 24px + .75rem)}
 .note{margin:.75rem 0 0;color:var(--mut);font-size:.92rem}
 /* native_v170: экраны подписки, тарифов, бонусов, календаря и поддержки — внутри приложения */
@@ -324,7 +329,9 @@ function bars(ms){
 function msText(ms){ return ms>0 ? Math.round(ms)+' мс' : ''; }
 
 function loadServers(){
-  var raw=natJSON('servers',[]);
+  var raw=natJSON('servers',null);
+  // Only an explicit array (including []) replaces the current snapshot.
+  if(!Array.isArray(raw)||raw.some(function(x){ return !x||typeof x.guid!=='string'||!x.guid; })) return;
   S.auto=raw.filter(function(x){return x.auto;})[0]||null;
   S.nodes=raw.filter(function(x){return !x.auto;}).map(parseNode);
   S.autoOn=!!(S.auto&&S.auto.selected);
@@ -347,7 +354,7 @@ function setState(st, err){
   if(st==='off' && S.switching && Date.now()<S.switching) return;   // смена узла: клиент перезапускается, «На связи» остаётся на прежнем узле
   if(st==='on'||st==='error') S.switching=0;
   var was=S.state; S.state=st; S.err=(st==='error'?(err||'Не удалось подключиться. Попробуйте сменить локацию'):'');
-  if(st==='connecting' && was!=='connecting') S.connAt=Date.now();
+  if(st==='connecting' && was!=='connecting'){ S.connAt=Date.now(); S._pl=0; }
   if(st==='on'){ readStats(); confirmLive(); }
   else if(st==='off'||st==='error'){ S.since=0; S.live=null; }
   if(st==='error'&&was!=='error') setTimeout(function(){ autoSub('error'); },300);
@@ -358,9 +365,10 @@ function syncState(){
   if(v===undefined){ var r=nat('isRunning'); v=r===undefined?undefined:(r?'on':'off'); }
   if(!v) return;
   if(S.state==='error' && v==='off') return;
-  if(S.switching && v==='off') return;
+  // Until the native restart completes, polling can still describe the previous tunnel.
+  if(S.switching && (v==='off'||v==='on')) return;
   if(v!==S.state) setState(v);
-  else if(v==='on'){ readStats(); if(!S.live) confirmLive(); renderHome(); }
+  else if(v==='on'){ readStats(); confirmLive(); renderHome(); }
 }
 
 /* ───────── главная ───────── */
@@ -383,15 +391,15 @@ function renderHome(){
     h='<span class="ico24"><svg><use href="#i-globe"/></svg></span><div class="t"><b>Серверов пока нет</b><span>Откройте список серверов</span></div>';
     label='Серверов нет';
   } else if(live){
-    h=flagImg(live.cc)+'<div class="t"><b>'+esc(live.country+(live.title?' · '+live.title:''))+'</b><span>'+(S.autoOn?'Автовыбор':'Ручной выбор')+'</span></div>'+bars(live.ping);
-    label=live.country+' '+live.title;
+    h=flagImg(live.cc)+'<div class="t"><b>'+esc(live.country+(nodeLabel(live)?' · '+nodeLabel(live):''))+'</b><span>'+(S.autoOn?'Автовыбор':'Ручной выбор')+'</span></div>'+bars(live.ping);
+    label=live.country+' '+nodeLabel(live);
   } else if(S.autoOn){
     h='<span class="ico24"><svg><use href="#i-bolt"/></svg></span><div class="t"><b>Автовыбор</b><span>Лучший узел выберется при подключении</span></div>';
     label='Автовыбор';
   } else {
     var n=S.sel||S.nodes[0];
-    h=flagImg(n.cc)+'<div class="t"><b>'+esc(n.country+(n.title?' · '+n.title:''))+'</b><span>Ручной выбор</span></div>'+bars(n.ping);
-    label=n.country+' '+n.title;
+    h=flagImg(n.cc)+'<div class="t"><b>'+esc(n.country+(nodeLabel(n)?' · '+nodeLabel(n):''))+'</b><span>Ручной выбор</span></div>'+bars(n.ping);
+    label=n.country+' '+nodeLabel(n);
   }
   sr.innerHTML=h+'<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>';
   sr.setAttribute('aria-label','Выбор сервера. '+label);
@@ -402,10 +410,12 @@ function renderHome(){
     nh='<div class="notice"><b>Не удалось загрузить серверы</b>'+esc(S.subErr||'Нет связи с сервером')+'. Ключ сохранён — вводить его заново не нужно.<div class="acts"><button class="btn small" type="button" data-a="retrySub">Повторить</button></div></div>';
   } else if(nat('loggedIn')===false && !nat('hasSub')){
     nh='<div class="notice"><b>Нужен вход</b>Войдите или введите ключ — без него подключиться нельзя.<div class="acts"><button class="btn small" type="button" data-a="redeem">Ввести ключ или код</button><button class="btn small ghost" type="button" data-a="cab-profile">Войти через кабинет</button></div></div>';
+  } else if(a==='key_rejected'){
+    nh='<div class="notice"><b>Сервер не принял ключ</b>Проверьте подписку и лимит устройств.<div class="acts"><button class="btn small" type="button" data-a="cab-support">Поддержка</button></div></div>';
   } else if(a==='expired'){
     nh='<div class="notice"><b>Подписка закончилась</b>Продлите доступ, чтобы снова подключаться.<div class="acts"><button class="btn small" type="button" data-a="cab-plans">Тарифы и оплата</button></div></div>';
-  } else if(a==='device_limit'||a==='blocked'){
-    nh='<div class="notice"><b>'+(a==='blocked'?'Доступ заблокирован':'Достигнут лимит устройств')+'</b>Напишите в поддержку — поможем.<div class="acts"><button class="btn small" type="button" data-a="cab-support">Поддержка</button></div></div>';
+  } else if(a==='device_limit'||a==='blocked'||a==='device_locked'||a==='rebind_available'){
+    nh='<div class="notice"><b>'+(a==='blocked'?'Доступ заблокирован':a==='device_limit'?'Достигнут лимит устройств':'Ключ привязан к другому устройству')+'</b>Напишите в поддержку — поможем.<div class="acts"><button class="btn small" type="button" data-a="cab-support">Поддержка</button></div></div>';
   } else if(a==='no_account'){
     nh='<div class="notice"><b>Нужен ключ</b>Введите ключ или код активации.<div class="acts"><button class="btn small" type="button" data-a="redeem">Ввести ключ или код</button></div></div>';
   }
@@ -473,7 +483,14 @@ function renderServers(){
     h+='<div class="card auto"><button type="button" class="row'+(S.autoOn?' sel':'')+'" data-pick="auto" role="radio" aria-checked="'+(S.autoOn?'true':'false')+'"><span class="ico24"><svg><use href="#i-bolt"/></svg></span><div class="t"><b>Автовыбор</b><span>'+esc(asub)+'</span></div></button></div>';
   }
   h+='<div class="card" role="radiogroup" aria-label="Выбор сервера">';
-  groupNodes().forEach(function(g){ h+=countryRow(g); });
+  groupNodes().forEach(function(g){
+    if(g.nodes.length===1){ h+=countryRow(g); return; }
+    var open=!!S.open[g.key], gid='nodes-'+g.key;
+    // Keep the quick pick on the country. The separate toggle exposes every alternative by GUID.
+    h+='<div class="grp'+(open?' open':'')+'"><div class="grp-main">'+countryRow(g)
+      +'<button type="button" class="grp-toggle" data-grp="'+g.key+'" aria-expanded="'+open+'" aria-controls="'+gid+'" aria-label="Все серверы: '+esc(g.country)+'">'+CH+'</button></div>'
+      +'<div class="nodes" id="'+gid+'">'+g.nodes.map(function(n){ return nodeRow(n,true); }).join('')+'</div></div>';
+  });
   h+='</div>';
   h+=camoCard();
   if(S.nodes.length===1) h+='<p class="note">В вашей подписке один сервер — он выбран и используется для всех подключений. Автовыбор включится, когда появятся другие серверы.</p><div class="acts" style="margin-top:.75rem"><button class="btn small ghost" type="button" data-a="cab-plans">Тарифы и серверы</button></div>';
@@ -497,11 +514,12 @@ function pick(guid){
   if(guid==='auto'){ if(S.autoOn){ go('home'); return; } }
   else { var nd=byGuid(guid);
     if(nd&&!S.autoOn&&nd.selected){ go('home'); return; }
-    if(nd&&!S.autoOn&&S.sel&&S.sel.cc&&S.sel.cc===nd.cc&&S.sel.available&&!nd.camo&&!S.sel.camo){ go('home'); return; }
+    if(!nd){ loadServers(); renderAll(); return; }
     if(nd&&!nd.available){ toast('Этот сервер сейчас перегружен — выберите другой или Автовыбор'); return; } }
   nat('select',guid);
-  var was=S.state; loadServers();
-  if(was==='on'||was==='connecting'){ S.switching=Date.now()+12000; S.state='connecting'; S.connAt=Date.now(); }
+  var was=S.state, sameLive=was==='on'&&guid===S.live; loadServers();
+  if(sameLive){ go('home'); return; }
+  if(was==='on'||was==='connecting'){ S.switching=Date.now()+12000; S.state='connecting'; S.connAt=Date.now(); S._pl=0; }
   var nm=guid==='auto'?'Автовыбор':((byGuid(guid)||{}).country||'Сервер');
   toast(was==='on'||was==='connecting'?'Переключаю на: '+nm:(nm+' выбран. Нажмите «Подключиться»'));
   go('home');
@@ -645,8 +663,13 @@ function ask(){
   if(!tok) return;
   var ctl=window.AbortController?new AbortController():null, tm=setTimeout(function(){ctl&&ctl.abort();},9000);
   fetch('/app/api/me',{cache:'no-store',signal:ctl?ctl.signal:undefined,headers:{'X-App-Token':tok,'Content-Type':'application/json'}})
-    .then(function(r){return r.json();}).then(function(d){ if(d&&d.ok!==false){ S.me=d; S.meAt=Date.now(); renderGauge(); if(S.tab==='settings') renderSettings(); } })
-    .catch(function(){}).then(function(){clearTimeout(tm);});
+    .then(function(r){ if(!r.ok) throw Error(); return r.json(); })
+    .then(function(d){
+      if(!d||d.ok===false||typeof d!=='object'||Array.isArray(d)) throw Error();
+      S.me=d; S.meErr=false; S.meAt=Date.now(); renderGauge(); if(S.tab==='settings') renderSettings();
+    })
+    .catch(function(){ S.meErr=true; if(S.tab==='settings'&&S.sub==='plans') renderSettings(); })
+    .then(function(){clearTimeout(tm);});
 }
 function setSplit(mode){
   if(N&&typeof N.setSplitMode==='function') nat('setSplitMode',mode); else nat('setRuDirect',mode==='smart');
@@ -687,6 +710,7 @@ function onRow(k){
   }
 }
 function autoSub(why){
+  if(['device_limit','blocked','device_locked','rebind_available','expired','no_account','key_rejected'].indexOf(S.acct)!==-1) return;
   var u=nat('subUrl'); if(!u) return;
   var last=0; try{ last=+localStorage.getItem('sc_sub_at')||0; }catch(e){}
   var gap=why==='error'?10*60000:6*3600000;
@@ -741,7 +765,9 @@ function acctHtml(){
 var PL={mode:'self',code:'',busy:false,err:''};
 function openPlans(){ S.sub='plans'; PL.err=''; if(S.me&&S.me.family) PL.mode='family'; renderSettings(); window.scrollTo(0,0); if(!S.me||Date.now()-(S.meAt||0)>60000) ask(); }
 function plansHtml(){
-  var me=S.me; if(!me) return '<div class="card"><div class="kpad note">Загружаю тарифы…</div></div>';
+  var me=S.me;
+  if(!me&&S.meErr) return '<div class="card"><div class="kpad note">Не удалось загрузить тарифы.<div class="acts"><button type="button" class="btn small" data-a="retryPlans">Повторить</button></div></div></div>';
+  if(!me) return '<div class="card"><div class="kpad note">Загружаю тарифы…</div></div>';
   var list=(PL.mode==='family'?me.family_plans:me.plans)||[];
   if(!PL.code||!list.some(function(p){return p.code===PL.code;})){ var m=list.filter(function(p){return p.days>=80&&p.days<=100;})[0]||list[0]; PL.code=m?m.code:''; }
   var cur=list.filter(function(p){return p.code===PL.code;})[0];
@@ -896,13 +922,13 @@ function renderApps(){
 }
 
 /* ───────── навигация, события ───────── */
-function go(t){
+function go(t, skipAsk){
   S.tab=t;
   ['home','servers','settings'].forEach(function(x){ $('s-'+x).classList.toggle('on',x===t); });
   document.querySelectorAll('.nav button').forEach(function(b){ var on=b.getAttribute('data-t')===t; b.classList.toggle('on',on); b.setAttribute('aria-current',on?'page':'false'); });
   loadServers(); renderAll(); window.scrollTo(0,0);
   if(t==='servers'&&!S.pingBusy&&Date.now()-S.pingAt>30000&&S.state!=='connecting') doPing();
-  if(t==='settings'){ S.sub=''; renderSettings(); ask(); }
+  if(t==='settings'){ S.sub=''; renderSettings(); if(!skipAsk) ask(); }
 }
 function renderAll(){ renderHome(); if(S.tab==='servers') renderServers(); if(S.tab==='settings') renderSettings(); }
 var tt; function toast(t){ var e=$('toast'); e.textContent=t; e.classList.add('on'); clearTimeout(tt); tt=setTimeout(function(){e.classList.remove('on');},3000); }
@@ -916,7 +942,10 @@ window.scNative=function(ev){
     case 'incident': S.incident=ev.code||''; renderHome(); break;
     case 'account': S.acct=ev.state||''; renderAll(); break;
     case 'subLoad': S.subLoad=ev.state||'idle'; S.subErr=ev.error||''; loadServers(); renderAll(); break;
-    case 'sub': S.acct=''; loadServers(); renderAll(); if(S.silentSub){ S.silentSub=false; break; } toast(ev.ok?'Подписка обновлена: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов'):(ev.error||'Не удалось обновить подписку')); break;
+    case 'sub':
+      if(ev.denied&&(!S.acct||S.acct==='active')) S.acct='key_rejected';
+      else if(ev.ok&&S.acct==='key_rejected') S.acct='';
+      loadServers(); renderAll(); if(S.silentSub){ S.silentSub=false; break; } toast(ev.ok?'Подписка обновлена: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов'):(ev.error||'Не удалось обновить подписку')); break;
     case 'camo': S.camoBusy=false; loadServers(); renderAll();
       toast(ev.ok?'CAMO включён: '+(ev.count||0)+' '+plural(ev.count||0,'сервер','сервера','серверов')+' — выберите его в списке':(ev.need_sub?(ev.error||'CAMO доступен при активной подписке'):'Не удалось включить CAMO — попробуйте ещё раз')); break;
     case 'apps': if(appsState){ appsState.loading=false; if(ev.error) appsState.error=ev.error; else { appsState.on=!!ev.on; appsState.list=ev.list||[]; } renderApps(); } break;
@@ -933,7 +962,11 @@ document.addEventListener('click',function(e){
   var t=e.target.closest('[data-t],[data-pick],[data-grp],[data-r],[data-a],[data-app]'); if(!t) return;
   if(t.hasAttribute('data-t')) return go(t.getAttribute('data-t'));
   if(t.hasAttribute('data-pick')) return pick(t.getAttribute('data-pick'));
-  if(t.hasAttribute('data-grp')){ var k=t.getAttribute('data-grp'); S.open[k]=!S.open[k]; return renderServers(); }
+  if(t.hasAttribute('data-grp')){
+    var k=t.getAttribute('data-grp'); S.open[k]=!S.open[k];
+    t.closest('.grp').classList.toggle('open',S.open[k]);
+    t.setAttribute('aria-expanded',String(S.open[k])); return;
+  }
   if(t.hasAttribute('data-r')) return onRow(t.getAttribute('data-r'));
   if(t.hasAttribute('data-app')){ var p=t.getAttribute('data-app'); appsState.list.forEach(function(x){ if(x.pkg===p) x.sel=!x.sel; }); return renderApps(); }
   var a=t.getAttribute('data-a');
@@ -947,6 +980,13 @@ document.addEventListener('click',function(e){
       apiPost('v1/devdel',{id:t.getAttribute('data-id'),did:nat('deviceId')||''},function(r){ if(r&&r.devices) KS.acc=r; toast(r&&r.ok?'Устройство отключено':((r&&r.error)||'Не получилось')); renderSettings(); });
       break;
     case 'redeem': nat('redeemDialog'); break;
+    case 'cab-profile': nat('openCabinet','profile'); break;
+    case 'cab-support': go('settings'); onRow('supportPage'); break;
+    case 'cab-plans':
+      var signedIn=false; try{ signedIn=!!localStorage.getItem('sc_tok'); }catch(e){}
+      if(!signedIn){ nat('openCabinet','plans'); break; }
+      go('settings',true); openPlans(); break;
+    case 'retryPlans': S.meErr=false; renderSettings(); ask(); break;
     case 'retrySub': S.subLoad='loading'; S.subErr=''; renderAll(); nat('retrySub'); break;
     case 'refreshSub': refreshSub(); break;
     case 'close': closeSheet(); break;
@@ -1002,7 +1042,7 @@ setInterval(function(){
   if(S.switching&&Date.now()>S.switching){ S.switching=0; syncState(); }
   if(S.state==='connecting'){
     var el=Date.now()-S.connAt;
-    if(el>1500&&Math.round(el/1500)!==S._pl){ S._pl=Math.round(el/1500); var v=nat('vpnState'); if(v==='on') setState('on'); else if(v==='off'&&el>5000&&!S.switching) setState('error','Подключение прервано. Попробуйте ещё раз'); }
+    if(el>1500&&Math.round(el/1500)!==S._pl){ S._pl=Math.round(el/1500); var v=nat('vpnState'); if(v==='on'&&!S.switching) setState('on'); else if(v==='off'&&el>5000&&!S.switching) setState('error','Подключение прервано. Попробуйте ещё раз'); }
     if(el>45000) setState('error','Сервер долго не отвечает. Попробуйте сменить локацию');
   } else if(S.state==='on'&&S.tab!=='settings'&&Date.now()%10000<1000){ loadServers(); if(S.tab==='servers') renderServers(); renderHome(); }
 },1000);
@@ -1020,7 +1060,7 @@ window.__ice={level:level,bars:bars,S:S};   // для проверок на ст
   var ssub=natJSON('subStatus',null); if(ssub){ S.subLoad=ssub.state||'idle'; S.subErr=ssub.error||''; }
   loadServers();
   var v=nat('vpnState'); if(v===undefined){ var r=nat('isRunning'); v=r?'on':'off'; }
-  S.state=v||'off'; if(S.state==='on'){ readStats(); confirmLive(); }
+  S.state=v||'off'; if(S.state==='connecting') S.connAt=Date.now(); if(S.state==='on'){ readStats(); confirmLive(); }
   renderAll(); nat('pingAll'); S.pingAt=Date.now(); setTimeout(syncState,900);
   if(S.state==='off') setTimeout(function(){ if(S.state==='off') autoSub('start'); },2500);
   setTimeout(nyCheck,600);

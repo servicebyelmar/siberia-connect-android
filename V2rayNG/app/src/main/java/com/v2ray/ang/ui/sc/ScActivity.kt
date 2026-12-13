@@ -293,11 +293,15 @@ class ScActivity : ComponentActivity() {
     private fun dropLocalKey() {
         ourSub()?.let { runCatching { MmkvManager.removeSubscription(it.guid) } }
         ScSecureStore.clearKey(this)
+        secure.edit().remove(PENDING_SUB).apply()
+        subLoad = "idle"
+        subLoadErr = ""
     }
 
     /** Ключ пропал из списка (сбой хранилища), но сервер его не отзывал — ставим сохранённый. */
     private fun restoreKeyIfMissing() {
-        if (hasSubNow()) return
+        val snapshot = mobileServers()
+        if (snapshot.denied || snapshot.ids.isNotEmpty()) return
         val k = ScSecureStore.key(this)
         if (k.isNotEmpty() && ScLock.isAllowedSubUrl(k)) applySubAny(k)
     }
@@ -315,9 +319,11 @@ class ScActivity : ComponentActivity() {
     @Volatile
     private var running = false
 
+    private var permissionGeneration = 0
     private val vpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (it.resultCode == RESULT_OK) startCore()
+            if (permissionGeneration != connectGen) return@registerForActivityResult
+            if (it.resultCode == RESULT_OK) startCore(permissionGeneration)
             else emit(JSONObject().put("type", "state").put("state", "off").put("error", "Нужно разрешить VPN-подключение"))
         }
 
@@ -637,6 +643,13 @@ class ScActivity : ComponentActivity() {
     private fun ourSub(): SubscriptionCache? =
         MmkvManager.decodeSubscriptions().firstOrNull { it.subscription.remarks == SUB_NAME && ScLock.isOurSub(it) }
 
+    private fun mobileServers(sub: SubscriptionCache? = ourSub()): ScMobileServers.Snapshot {
+        if (sub == null) return ScMobileServers.Snapshot()
+        return ScMobileServers.read(MmkvManager.decodeServerList(sub.guid)) { guid ->
+            MmkvManager.decodeServerConfig(guid)?.let { ScMobileServers.Node(it.server, it.remarks) }
+        }
+    }
+
     private fun applySub(url: String): JSONObject {
         val out = JSONObject().put("type", "sub")
         if (!ScLock.isAllowedSubUrl(url)) return out.put("ok", false).put("error", ScLock.DENIED_KEY)
@@ -661,8 +674,11 @@ class ScActivity : ComponentActivity() {
             existing?.let { MmkvManager.encodeSubscription(it.guid, it.subscription) }
             return out.put("ok", false).put("error", "Не удалось обновить список серверов")
         }
+        val snapshot = mobileServers(sub)
+        if (snapshot.denied) return out.put("ok", false).put("denied", true)
+            .put("error", "Сервер не принял ключ — проверь лимит устройств")
         runCatching { SubscriptionUpdater.syncOne(applicationContext, sub.guid) }
-        val list = MmkvManager.decodeServerList(sub.guid)
+        val list = snapshot.ids
         val sel = MmkvManager.getSelectServer()
         // Siberia Connect CAMO: a selected CAMO server is a valid choice outside the subscription list
         if (list.isNotEmpty() && (sel == null || (!list.contains(sel) && !CamoManager.isCamo(sel)))) MmkvManager.setSelectServer(list.first())
@@ -672,7 +688,7 @@ class ScActivity : ComponentActivity() {
 
     /**
      * unified_v1: та же подписка с резервом — основной адрес слоя подписок, затем relay (и наоборот).
-     * Пустой список или одна заглушка 127.0.0.1 («ключ не принят») — пробуем следующий адрес.
+     * При временном сбое пробуем следующий адрес. Явный отказ не повторяем через резерв.
      */
     private fun applySubAny(url: String): JSONObject {
         var last: JSONObject? = null
@@ -680,27 +696,21 @@ class ScActivity : ComponentActivity() {
             val r = runCatching { applySub(u) }.getOrElse {
                 JSONObject().put("type", "sub").put("ok", false).put("error", it.message ?: "Ошибка")
             }
-            if (r.optBoolean("ok") && !placeholderOnly()) {
+            if (r.optBoolean("denied")) return r
+            if (r.optBoolean("ok")) {
                 ScSecureStore.saveKey(this, u)
                 return r
             }
-            if (r.optBoolean("ok")) r.put("ok", false).put("error", "Сервер не принял ключ — проверь лимит устройств")
             last = r
         }
         return last ?: applySub(url)
     }
 
-    private fun placeholderOnly(): Boolean {
-        val sub = ourSub() ?: return true
-        val list = MmkvManager.decodeServerList(sub.guid)
-        return list.isNotEmpty() && list.all { MmkvManager.decodeServerConfig(it)?.server == "127.0.0.1" }
-    }
-
     // ───────────── 1.1.0: вход, статус, «Северное Сияние (Авто)» ─────────────
 
-    private fun hasSubNow(): Boolean = ourSub()?.let { MmkvManager.decodeServerList(it.guid).isNotEmpty() } ?: false
+    private fun hasSubNow(): Boolean = serverCount() > 0
 
-    private fun serverCount(): Int = ourSub()?.let { MmkvManager.decodeServerList(it.guid).size } ?: 0
+    private fun serverCount(): Int = mobileServers().ids.size
 
     private fun autoMode(): Boolean = prefs.getBoolean("auto", true)
 
@@ -710,7 +720,7 @@ class ScActivity : ComponentActivity() {
         val link = st.optString("link")
         val subscription = ourSub()?.subscription
         if (ScLock.isAllowedSubUrl(link) &&
-            (ScLock.needsSubUpdate(subscription?.url, link) || !subscription?.filter.isNullOrBlank())
+            (ScLock.needsSubUpdate(subscription?.url, link) || !subscription?.filter.isNullOrBlank() || mobileServers().denied)
         ) {
             applySubAny(link)
         }
@@ -776,6 +786,8 @@ class ScActivity : ComponentActivity() {
      * страница очищается (localStorage, cookie, история), кабинет открывается заново на экране входа.
      */
     private fun fullLogout(reason: String) {
+        connectGen++
+        if (preparing) cancelFlow = true
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { dropLocalKey() }
             account.signOut()
@@ -797,6 +809,7 @@ class ScActivity : ComponentActivity() {
     private fun connectFlow() {
         if (preparing) return
         preparing = true
+        val gen = connectGen
         cancelFlow = false
         emit(JSONObject().put("type", "state").put("state", "connecting"))
         lifecycleScope.launch(Dispatchers.IO) {
@@ -827,10 +840,8 @@ class ScActivity : ComponentActivity() {
                         val msg = st.optString("message").ifEmpty { "Нет активной подписки" }
                         emit(JSONObject().put("type", "account").put("state", state).put("message", msg))
                         emit(JSONObject().put("type", "state").put("state", "error").put("error", msg))
-                        if (state == "expired") runOnUiThread {
-                            if (::web.isInitialized) web.evaluateJavascript("try{go('plans')}catch(e){}", null)
-                        }
-                    } else {
+                    } else if (state == "active") {
+                        emit(JSONObject().put("type", "account").put("state", state))
                         runCatching { applyActiveLink(st) }
                     }
                 }
@@ -840,15 +851,21 @@ class ScActivity : ComponentActivity() {
                 val key = if (go && autoMode()) ScNodeMemory.currentKey(this@ScActivity) else null
                 netKey = key
                 val saved = ScNodeMemory.recall(key)
-                val known = ourSub()?.let { MmkvManager.decodeServerList(it.guid) }.orEmpty()
+                val known = mobileServers().ids
                 val savedGuid = ScNodeMemory.resolve(saved, known) { MmkvManager.decodeServerConfig(it)?.remarks }
                 val fast = go && autoMode() && savedGuid != null
                 if (go && hasSubNow() && !fast) runCatching { refreshSubIfStale() }
+                if (go && mobileServers().denied) {
+                    go = false
+                    emit(JSONObject().put("type", "account").put("state", "key_rejected"))
+                    emit(JSONObject().put("type", "state").put("state", "error")
+                        .put("error", "Сервер не принял ключ — проверь лимит устройств"))
+                }
                 if (go && autoMode()) {
                     if (fast) MmkvManager.setSelectServer(savedGuid!!)
                     else {
                         if (saved != null) ScNodeMemory.forget(key)     // сервера больше нет в подписке
-                        runCatching { pickAuto() }
+                        runCatching { pickAuto(gen) }
                     }
                 }
                 fastStart = fast
@@ -859,7 +876,7 @@ class ScActivity : ComponentActivity() {
                 // отмена во время подготовки: ядро не запускаем, интерфейс возвращаем в «Отключено»
                 cancelFlow = false
                 emit(JSONObject().put("type", "state").put("state", "off"))
-            } else if (go) runOnUiThread { requestStart() }
+            } else if (go) runOnUiThread { if (gen == connectGen) requestStart(gen) }
         }
     }
 
@@ -895,30 +912,25 @@ class ScActivity : ComponentActivity() {
     private var connectTimeoutMs = 6000L
 
     /** Серверы, уже опробованные в текущей попытке подключения (для автопереключения). */
-    private val triedServers = HashSet<String>()
+    private val triedServers = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /**
      * Фоновое обновление подписки (WorkManager) на части телефонов не доходит: система убивает задачу, а без VPN адрес
      * подписок может не открываться. Поэтому перед подключением сами обновляем список, если он старше 10 минут.
-     * Сеть недоступна — остаётся прежний список; сервер вернул только заглушку — пробуем сохранённый ключ по резервному адресу.
+     * Сеть недоступна — остаётся прежний список; явный отказ не считаем сервером.
      */
     private fun refreshSubIfStale() {
         val sub = ourSub() ?: return
         if (System.currentTimeMillis() - sub.subscription.lastUpdated < 10 * 60_000L) return
         AngConfigManager.updateConfigViaSub(sub)
-        if (placeholderOnly()) {
-            val k = ScSecureStore.key(this)
-            if (k.isNotEmpty() && ScLock.isAllowedSubUrl(k)) applySubAny(k)
-        }
-        val list = ourSub()?.let { MmkvManager.decodeServerList(it.guid) }.orEmpty()
+        val list = mobileServers().ids
         val sel = MmkvManager.getSelectServer()
         // Siberia Connect CAMO: a selected CAMO server is a valid choice outside the subscription list
         if (list.isNotEmpty() && (sel == null || (!list.contains(sel) && !CamoManager.isCamo(sel)))) MmkvManager.setSelectServer(list.first())
     }
 
-    private suspend fun pickAuto() {
-        val sub = ourSub() ?: return
-        val list = MmkvManager.decodeServerList(sub.guid)
+    private suspend fun pickAuto(gen: Int) {
+        val list = mobileServers().ids
         if (list.size < 2) return
         // 1) рейтинг сервера (нагрузка/доступность); нет ответа — просто пинг-проба ниже
         val rank = runCatching { account.nodesRank() }.getOrNull()
@@ -948,6 +960,7 @@ class ScActivity : ComponentActivity() {
         val slack = maxOf(20L, best * 15 / 100)
         val pick = ok.filter { res[it]!! <= best + slack }
             .minWithOrNull(compareBy({ adviceOf(list[it], advice) }, { nodeOf(rank, list[it])?.rank ?: 99 }, { it })) ?: return
+        if (!mobileServers().canAutoSelect(list[pick], autoMode(), gen, connectGen)) return
         MmkvManager.setSelectServer(list[pick])
         // netrules_v1: как совет участвовал в выборе (место выбранного узла: 0 советуют, 1 нет мнения, 2 не советуют)
         if (advice != null) android.util.Log.i("ScNetRules", "pick: advice best=${advice.best.size} avoid=${advice.avoid.size} chosenRank=${adviceOf(list[pick], advice)} candidates=${ok.size}")
@@ -1002,9 +1015,8 @@ class ScActivity : ComponentActivity() {
 
     private suspend fun failoverNext(failed: String, gen: Int) {
         if (gen != connectGen) return
-        val sub = ourSub() ?: return
         triedServers.add(failed)
-        val list = MmkvManager.decodeServerList(sub.guid).filter { it !in triedServers }
+        val list = mobileServers().ids.filter { it !in triedServers }
         if (list.isEmpty()) {       // все опробованы — оставляем как есть
             triedServers.clear()
             ScTelemetry.log("connect: all servers tried, none answers")
@@ -1017,34 +1029,53 @@ class ScActivity : ComponentActivity() {
             compareBy({ if (nodeOf(rank, it.value)?.available == false) 1 else 0 }, { adviceOf(it.value, advice) },
                 { nodeOf(rank, it.value)?.rank ?: 99 }, { it.index })
         )?.value ?: return
+        if (!mobileServers().canAutoSelect(next, autoMode(), gen, connectGen)) return
         MmkvManager.setSelectServer(next)
-        emit(JSONObject().put("type", "toast").put("text", "Сервер не отвечает — переключаюсь на резервный"))
-        runOnUiThread { LauncherManager.restartServiceOrStart(this) { LauncherManager.startService(this) } }
-        watchConnect()
+        runOnUiThread {
+            if (gen != connectGen || !autoMode()) return@runOnUiThread
+            emit(JSONObject().put("type", "toast").put("text", "Сервер не отвечает — переключаюсь на резервный"))
+            LauncherManager.restartServiceOrStart(this) {
+                if (gen == connectGen && autoMode()) LauncherManager.startService(this)
+            }
+            watchConnect()
+        }
     }
 
-    private fun requestStart() {
+    private fun requestStart(gen: Int) {
         if (MmkvManager.getSelectServer().isNullOrEmpty()) {
             emit(JSONObject().put("type", "state").put("state", "error").put("error", "Сначала обнови ключ"))
             return
         }
         if (!SettingsManager.isVpnMode()) {
-            startCore()
+            startCore(gen)
             return
         }
         val intent = VpnService.prepare(this)
-        if (intent == null) startCore() else vpnPermission.launch(intent)
+        if (intent == null) startCore(gen) else {
+            permissionGeneration = gen
+            vpnPermission.launch(intent)
+        }
     }
 
-    private fun startCore() {
+    private fun startCore(gen: Int) {
         emit(JSONObject().put("type", "state").put("state", "connecting"))
         prefs.edit().remove("since").apply()
         lifecycleScope.launch(Dispatchers.IO) {
             ensureGeoFiles()
             syncRulesKind()
-            runOnUiThread { LauncherManager.startService(this@ScActivity) }
-            triedServers.clear()
-            watchConnect()
+            val selected = MmkvManager.getSelectServer()
+            val snapshot = mobileServers()
+            if (gen != connectGen) return@launch
+            if (snapshot.denied || selected == null || (selected !in snapshot.ids && !CamoManager.isCamo(selected))) {
+                emit(JSONObject().put("type", "state").put("state", "error").put("error", "Сначала обнови ключ"))
+                return@launch
+            }
+            runOnUiThread {
+                if (gen != connectGen) return@runOnUiThread
+                LauncherManager.startService(this@ScActivity)
+                triedServers.clear()
+                watchConnect()
+            }
         }
     }
 
@@ -1415,7 +1446,7 @@ class ScActivity : ComponentActivity() {
         fun isRunning(): Boolean { if (!bridgeOk()) return false; return running }
 
         @JavascriptInterface
-        fun hasSub(): Boolean { if (!bridgeOk()) return false; return ourSub()?.let { MmkvManager.decodeServerList(it.guid).isNotEmpty() } ?: false }
+        fun hasSub(): Boolean { if (!bridgeOk()) return false; return hasSubNow() }
 
         @JavascriptInterface
         fun subUrl(): String { if (!bridgeOk()) return ""; return ourSub()?.subscription?.url.orEmpty() }
@@ -1449,6 +1480,7 @@ class ScActivity : ComponentActivity() {
         @JavascriptInterface
         fun connect() {
             if (!bridgeOk()) return
+            if (preparing) return
             connectGen++     // 1.5.0: новая попытка — проверки предыдущей устарели
             connectFlow()   // 1.1.0: статус → ключ → «Авто» → запуск
         }
@@ -1458,6 +1490,7 @@ class ScActivity : ComponentActivity() {
             if (!bridgeOk()) return
             connectGen++     // 1.5.0: «Отключить» отменяет и восстановление связи
             if (preparing) cancelFlow = true
+            connecting = false
             runOnUiThread { LauncherManager.stopService(this@ScActivity) }
         }
 
@@ -1504,7 +1537,9 @@ class ScActivity : ComponentActivity() {
             if (!bridgeOk()) return ""
             val sub = ourSub() ?: return "[]"
             val sel = MmkvManager.getSelectServer()
-            val list = MmkvManager.decodeServerList(sub.guid)
+            val snapshot = mobileServers(sub)
+            if (snapshot.denied) return "[]"
+            val list = snapshot.ids
             val auto = autoMode() && list.size > 1
             val arr = JSONArray()
             if (list.size > 1) {
@@ -1561,19 +1596,27 @@ class ScActivity : ComponentActivity() {
         @JavascriptInterface
         fun select(guid: String) {
             if (!bridgeOk()) return
+            val snapshot = mobileServers()
+            if (snapshot.denied) return
             if (guid == "auto") {
                 prefs.edit().putBoolean("auto", true).apply()
+                val gen = connectGen
                 if (running) lifecycleScope.launch(Dispatchers.IO) {
-                    runCatching { pickAuto() }
-                    runOnUiThread { LauncherManager.restartService(this@ScActivity) }
+                    runCatching { pickAuto(gen) }
+                    runOnUiThread {
+                        if (gen == connectGen && running && autoMode()) LauncherManager.restartService(this@ScActivity)
+                    }
                 }
                 return
             }
+            if (guid !in snapshot.ids && !CamoManager.isCamo(guid)) return
             prefs.edit().putBoolean("auto", false).apply()
+            val was = MmkvManager.getSelectServer()
+            MmkvManager.setSelectServer(guid)
+            val gen = connectGen
             runOnUiThread {
-                val was = MmkvManager.getSelectServer()
-                MmkvManager.setSelectServer(guid)
-                if (running && was != guid) LauncherManager.restartService(this@ScActivity)
+                if (gen == connectGen && running && was != guid && MmkvManager.getSelectServer() == guid)
+                    LauncherManager.restartService(this@ScActivity)
             }
         }
 
@@ -1590,7 +1633,7 @@ class ScActivity : ComponentActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching {
                     runCatching { account.nodesRank() }.getOrNull()?.let { lastRank = it }
-                    val list = ourSub()?.let { MmkvManager.decodeServerList(it.guid) }.orEmpty()
+                    val list = mobileServers().ids
                     if (list.isNotEmpty()) measureAll(list) else emptyMap()
                 }
                 pinging = false
@@ -1638,7 +1681,11 @@ class ScActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun account(): String { if (!bridgeOk()) return ""; return this@ScActivity.account.last?.optString("state").orEmpty() }
+        fun account(): String {
+            if (!bridgeOk()) return ""
+            val state = this@ScActivity.account.last?.optString("state").orEmpty()
+            return if ((state.isEmpty() || state == "active") && mobileServers().denied) "key_rejected" else state
+        }
 
         @JavascriptInterface
         fun linkTelegram() {
