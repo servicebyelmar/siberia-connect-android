@@ -1,0 +1,105 @@
+name: Android TV unsigned candidate check
+
+# Build only; no signing environment, installation, upload or publishing.
+on:
+  push:
+    branches:
+      - qa/android-tv-unsigned
+
+permissions:
+  contents: read
+
+jobs:
+  verify-tv:
+    if: github.repository == 'servicebyelmar/siberia-connect-android' && github.ref == 'refs/heads/qa/android-tv-unsigned'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: 'recursive'
+          persist-credentials: false
+
+      - name: Confirm exact Android source tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:V2rayNG)" = 709e30baf09f94eaac074419e1036b72913fe0c2
+          git diff --exit-code HEAD -- V2rayNG
+          test -z "$(git status --porcelain -- V2rayNG)"
+          test ! -f V2rayNG/local.properties
+          echo "TV source tree: $(git rev-parse HEAD:V2rayNG)"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
+
+      - name: Install NDK
+        run: |
+          echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=0 --install "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          grep -Fq 'ndkVersion = "30.0.16248370"' V2rayNG/app/build.gradle.kts
+
+      - name: Build libhevtun
+        run: bash compile-hevtun.sh
+
+      - name: Copy libhevtun
+        run: cp -r ${{ github.workspace }}/libs ${{ github.workspace }}/V2rayNG/app
+
+      - name: Check pinned TV dependency (AndroidLibXrayLite v26.10.31)
+        run: |
+          test "$(git -C AndroidLibXrayLite rev-parse HEAD)" = 2ffe5f794a32ba15b122e177b5acffc6f11c4959
+          cd V2rayNG/app/libs
+          curl -fsSL --retry 3 -o libv2ray.aar https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.10.31/libv2ray.aar
+          echo '2efdf731b1ed624eb1cb0d5a4d0aa95c0672e89f9702226d1ba2dc90308630b6  libv2ray.aar' | sha256sum -c -
+
+      - name: Setup Java
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Assemble unsigned TV release only
+        working-directory: V2rayNG
+        run: |
+          set -euo pipefail
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew assemblePlaystoreTvRelease --no-daemon
+
+      - name: Verify the TV package, ABI set and absent signature
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find V2rayNG/app/build/outputs/apk -type f -path '*/release/SiberiaConnectTV_*_universal*.apk')
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/tv-badging.txt"
+          grep -Fq "package: name='com.siberiaconnect.vpn.tv' versionCode='4000810' versionName='1.6.0'" "$RUNNER_TEMP/tv-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/tv-badging.txt"; then exit 1; fi
+          test -x "$tools/apksigner"
+          if "$tools/apksigner" verify --verbose "$apk" > "$RUNNER_TEMP/tv-verify.log" 2>&1; then
+            echo "Unexpected signed package"; exit 1
+          else
+            test "$?" -eq 1
+          fi
+          grep -Fq 'DOES NOT VERIFY' "$RUNNER_TEMP/tv-verify.log"
+          python3 -B - "$apk" <<'PY'
+          import hashlib, pathlib, re, sys, zipfile
+          path = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(path) as apk:
+              assert apk.testzip() is None
+              names = apk.namelist()
+              assert "classes.dex" in names and "AndroidManifest.xml" in names
+              assert not any(re.match(r"^META-INF/[^/]+\.(SF|RSA|DSA|EC)$", n, re.I) for n in names)
+              abis = {n.split("/")[1] for n in names if n.startswith("lib/") and n.endswith(".so")}
+              assert abis == {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}, abis
+              assert not any(b"http://10.0.2.2:8099" in apk.read(n) for n in names if n.endswith(".dex"))
+              with path.open("rb") as f:
+                  f.seek(apk.start_dir - 16)
+                  assert f.read(16) != b"APK Sig Block 42"
+          print("TV_UNSIGNED_NO_INSTALL_NO_UPLOAD", path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
+          PY
+          grep '^package:' "$RUNNER_TEMP/tv-badging.txt"
