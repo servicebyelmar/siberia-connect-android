@@ -619,4 +619,14 @@
     <string name="sc_upd_install_btn">Установить</string>
     <string name="sc_upd_retry">Повторить</string>
     <string name="sc_upd_browser">Скачать в браузере</string>
+    <string name="sc_upd_report">Сообщить об ошибке</string>
+    <string name="sc_upd_report_copied">Диагностика скопирована — вставьте её в чат поддержки</string>
+    <string name="sc_upd_report_title">Siberia Connect — сбой обновления</string>
+    <string name="sc_upd_report_ver">Версия: %1$s (%2$d) → %3$s (%4$d)</string>
+    <string name="sc_upd_report_forced">Обновление обязательное</string>
+    <string name="sc_upd_report_err">Ошибка: %1$s</string>
+    <string name="sc_upd_report_detail">Детали: %1$s</string>
+    <string name="sc_upd_report_device">Устройство: %1$s %2$s, Android %3$s (SDK %4$d)</string>
+    <string name="sc_upd_report_free">Свободно в кэше: %1$d МБ</string>
+    <string name="sc_upd_report_closed">Установщик закрыт без установки</string>
 </resources>

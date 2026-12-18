@@ -408,7 +408,14 @@ class ScActivity : ComponentActivity() {
                     // 1.5.2: без фона — заставка рисует свой фон сама, а скрытая не должна закрывать WebView
                     SiberiaArcticTheme(fillBackground = false) {
                         val st by updVm.state.collectAsStateWithLifecycle()
-                        ScUpdateOverlay(st, onLater = updVm::later, onContinue = updVm::dismissError, onRetry = updVm::retry, onBrowser = updVm::openBrowser)
+                        ScUpdateOverlay(
+                            st,
+                            onLater = updVm::later,
+                            onContinue = updVm::dismissError,
+                            onRetry = updVm::retry,
+                            onBrowser = updVm::openBrowser,
+                            onReport = updVm::report,
+                        )
                     }
                 }
             },
@@ -1279,6 +1286,19 @@ class ScActivity : ComponentActivity() {
             is ScUpdateEffect.OpenBrowser -> runCatching {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(effect.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            is ScUpdateEffect.Report -> {
+                copyDiagnosticsToClipboard(effect.clipboard)
+                Toast.makeText(this, R.string.sc_upd_report_copied, Toast.LENGTH_LONG).show()
+                openExternal(effect.url)      // http(s)-ссылка в политике, try-catch внутри: без Telegram откроется Web
+            }
+        }
+    }
+
+    /** Диагностика сбоя обновления для чата поддержки: вставляется одним длинным нажатием. */
+    private fun copyDiagnosticsToClipboard(text: String) {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Siberia Connect", text))
         }
     }
 

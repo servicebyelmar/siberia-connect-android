@@ -27,7 +27,7 @@ import com.v2ray.ang.ui.compose.SiberiaColors
  * Заставка обновления поверх главного экрана: «Проверяю обновления…», загрузка с прогрессом и кнопкой «Позже»,
  * подсказки про разрешение и подтверждение установки, сообщение об ошибке. Фаза Hidden — экрана нет.
  * 1.7.2: при обязательном обновлении (state.forced) кнопок «Позже»/«Продолжить» нет — вместо них «Установить»/«Повторить»
- * и запасной путь «Скачать в браузере».
+ * и запасной путь «Скачать в браузере». При сбое и в Required есть «Сообщить об ошибке» — чат поддержки с кодом сбоя.
  */
 @Composable
 fun ScUpdateOverlay(
@@ -36,6 +36,7 @@ fun ScUpdateOverlay(
     onContinue: () -> Unit,
     onRetry: () -> Unit = {},
     onBrowser: () -> Unit = {},
+    onReport: () -> Unit = {},
 ) {
     if (state.phase == UpdatePhase.Hidden) return
     Box(
@@ -79,6 +80,7 @@ fun ScUpdateOverlay(
                     Text(stringResource(R.string.sc_upd_required), color = SiberiaColors.Text, textAlign = TextAlign.Center)
                     Button(onClick = onRetry) { Text(stringResource(R.string.sc_upd_install_btn)) }
                     OutlinedButton(onClick = onBrowser) { Text(stringResource(R.string.sc_upd_browser)) }
+                    OutlinedButton(onClick = onReport) { Text(stringResource(R.string.sc_upd_report)) }
                 }
                 UpdatePhase.Failed -> {
                     val msg = when (state.error) {
@@ -92,6 +94,7 @@ fun ScUpdateOverlay(
                         Button(onClick = onRetry) { Text(stringResource(R.string.sc_upd_retry)) }
                         OutlinedButton(onClick = onBrowser) { Text(stringResource(R.string.sc_upd_browser)) }
                     } else Button(onClick = onContinue) { Text(stringResource(R.string.sc_upd_continue)) }
+                    OutlinedButton(onClick = onReport) { Text(stringResource(R.string.sc_upd_report)) }
                 }
                 UpdatePhase.Hidden -> Unit
             }

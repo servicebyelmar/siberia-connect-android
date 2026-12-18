@@ -338,4 +338,48 @@ class ScUpdateViewModelTest {
         v.dismissError()
         assertEquals(UpdatePhase.Hidden, v.state.value.phase)
     }
+
+    // ── «Сообщить об ошибке»: диагностика для поддержки ──
+
+    @Test
+    fun failedUpdate_reportSendsCompactPayloadAndDiagnostics() {
+        fake.meta = meta(code = 797)
+        fake.installedCode = 796
+        fake.downloadResult = ScUpdater.Download.Failed(ScUpdater.Reason.NETWORK)
+        val v = vm()
+        v.gate(); idle()
+        assertEquals(UpdatePhase.Failed, v.state.value.phase)
+        v.report(); idle()
+        val report = effects.filterIsInstance<ScUpdateEffect.Report>().single()
+        assertTrue(report.url, report.url.startsWith("https://t.me/SibirHelpBot?start=upd_796_797_N"))
+        assertTrue(report.clipboard.contains("796"))
+        assertTrue(report.clipboard.contains("797"))
+        assertTrue(report.clipboard.contains("download: NETWORK"))
+        assertEquals(UpdatePhase.Failed, v.state.value.phase)
+    }
+
+    @Test
+    fun requiredUpdate_reportMarksForcedAndInstallerClosed() {
+        fake.meta = meta(code = 807, min = 807)
+        fake.installedCode = 806
+        val v = vm()
+        v.gate(); idle()
+        v.onResumed()
+        assertEquals(UpdatePhase.Required, v.state.value.phase)
+        v.report(); idle()
+        val report = effects.filterIsInstance<ScUpdateEffect.Report>().single()
+        assertTrue(report.url, report.url.startsWith("https://t.me/SibirHelpBot?start=upd_806_807_If"))
+        assertTrue(report.clipboard.contains("806"))
+        assertTrue(report.clipboard.contains("807"))
+        assertEquals(UpdatePhase.Required, v.state.value.phase)
+    }
+
+    @Test
+    fun reportDoesNothingWhileThereIsNoUpdateError() {
+        fake.meta = null
+        val v = vm()
+        v.gate(); idle()
+        v.report(); idle()
+        assertTrue(effects.isEmpty())
+    }
 }

@@ -1,10 +1,12 @@
 package com.v2ray.ang.ui.sc
 
 import android.app.Application
+import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.BuildConfig
+import com.v2ray.ang.R
 import com.v2ray.ang.handler.ScUpdater
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CoroutineDispatcher
@@ -33,6 +35,8 @@ data class ScUpdateUiState(
     val error: UpdateError? = null,
     /** 1.7.2: версия ниже минимальной из канала — без «Позже» и «Продолжить». */
     val forced: Boolean = false,
+    /** Короткая техническая причина сбоя для отчёта в поддержку (в интерфейсе не показывается). */
+    val detail: String = "",
 )
 
 /** Что активность должна сделать сама (нужны системные вызовы). */
@@ -41,6 +45,8 @@ sealed interface ScUpdateEffect {
     data object OpenInstallSettings : ScUpdateEffect
     /** 1.7.2: запасной путь — скачать APK системным браузером/загрузчиком (докачивает сам) и поставить вручную. */
     data class OpenBrowser(val url: String) : ScUpdateEffect
+    /** «Сообщить об ошибке»: текст диагностики в буфер обмена и чат @SibirHelpBot с кодом сбоя в `?start=`. */
+    data class Report(val url: String, val clipboard: String) : ScUpdateEffect
 }
 
 /** Сеть, файлы и пакетный менеджер — за интерфейсом, чтобы порядок шагов проверялся тестами без устройства. */
@@ -83,6 +89,7 @@ class ScUpdateViewModel internal constructor(
     private var declinedCode = 0
     private var pendingFile: File? = null
     private var currentCode = 0
+    private var currentInstalled = 0
     private var currentForced = false
     private var lastTryAt = 0L
     private var lastOkAt = 0L
@@ -115,16 +122,21 @@ class ScUpdateViewModel internal constructor(
             val meta = backend.fetch(budgetMs)
             if (meta == null) { hide(); return@launch }
             lastOkAt = clock()
-            Log.i("ScUpdater", "версия: установлено ${backend.installedCode}, в канале ${meta.versionCode}, отказ в сеансе $declinedCode")
-            if (!ScUpdater.isNewer(meta, backend.installedCode)) { backend.cleanup(); hide(); return@launch }
-            val forced = ScUpdater.isForced(meta, backend.installedCode)
+            currentInstalled = backend.installedCode
+            Log.i("ScUpdater", "версия: установлено $currentInstalled, в канале ${meta.versionCode}, отказ в сеансе $declinedCode")
+            if (!ScUpdater.isNewer(meta, currentInstalled)) { backend.cleanup(); hide(); return@launch }
+            val forced = ScUpdater.isForced(meta, currentInstalled)
             if (!manual && !forced && meta.versionCode == declinedCode) { hide(); return@launch }
             currentCode = meta.versionCode
             currentForced = forced
             _state.value = ScUpdateUiState(UpdatePhase.Downloading, version = meta.version, notes = meta.notes, forced = forced)
             when (val r = backend.download(meta, { p -> _state.update { it.copy(progress = p) } }, { !isActive })) {
                 is ScUpdater.Download.Cancelled -> hide()
-                is ScUpdater.Download.Failed -> fail(meta.versionCode, if (r.reason == ScUpdater.Reason.NETWORK) UpdateError.Network else UpdateError.Corrupt)
+                is ScUpdater.Download.Failed -> fail(
+                    meta.versionCode,
+                    if (r.reason == ScUpdater.Reason.NETWORK) UpdateError.Network else UpdateError.Corrupt,
+                    "download: ${r.reason.name}",
+                )
                 is ScUpdater.Download.Ok -> {
                     // «Позже» мог нажаться, пока шла блокирующая загрузка: после отмены установщик не открываем
                     if (!isActive || _state.value.phase != UpdatePhase.Downloading) return@launch
@@ -134,7 +146,7 @@ class ScUpdateViewModel internal constructor(
                         .getOrElse { "проверка пакета не удалась: ${it.javaClass.simpleName}" }
                     if (why != null) {
                         backend.discard(r.file)
-                        fail(meta.versionCode, UpdateError.Rejected)
+                        fail(meta.versionCode, UpdateError.Rejected, "verify: $why")
                     } else {
                         pendingFile = r.file
                         install(r.file)
@@ -169,7 +181,12 @@ class ScUpdateViewModel internal constructor(
     /** Системный установщик не открылся. */
     fun installerFailed() {
         if (currentCode > 0 && !currentForced) declinedCode = currentCode
-        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = UpdateError.InstallerMissing, forced = currentForced)
+        _state.value = ScUpdateUiState(
+            UpdatePhase.Failed,
+            error = UpdateError.InstallerMissing,
+            forced = currentForced,
+            detail = "installer: not opened",
+        )
     }
 
     /**
@@ -187,6 +204,46 @@ class ScUpdateViewModel internal constructor(
     /** «Скачать в браузере»: запасной путь, если установщик внутри приложения не справляется. */
     fun openBrowser() {
         _effects.trySend(ScUpdateEffect.OpenBrowser(ScUpdater.HOSTS.first() + ScUpdater.DEFAULT_FILE))
+    }
+
+    /**
+     * «Сообщить об ошибке» (фазы Failed и Required): открыть @SibirHelpBot с компактным кодом сбоя в `?start=`,
+     * а расширенную диагностику положить в буфер обмена — пользователь вставит её в чат, если захочет.
+     * Поддержка не зависит от нашего домена и входа: сломанным может быть как раз сервер обновлений.
+     */
+    fun report() {
+        val st = _state.value
+        if (st.phase != UpdatePhase.Failed && st.phase != UpdatePhase.Required) return
+        val error = st.error ?: UpdateError.InstallerMissing
+        val forced = st.forced || st.phase == UpdatePhase.Required
+        val payload = ScUpdateReport.payload(currentInstalled, currentCode, error, forced, Build.VERSION.SDK_INT, Build.MODEL)
+        val target = st.version.ifEmpty { "—" }
+        viewModelScope.launch(io) {
+            val app = getApplication<Application>()
+            val lines = mutableListOf(app.getString(R.string.sc_upd_report_title))
+            lines += app.getString(R.string.sc_upd_report_ver, BuildConfig.VERSION_NAME, currentInstalled, target, currentCode)
+            if (forced) lines += app.getString(R.string.sc_upd_report_forced)
+            val err = app.getString(if (st.phase == UpdatePhase.Required) R.string.sc_upd_report_closed else errorText(st.error))
+            lines += app.getString(R.string.sc_upd_report_err, err)
+            if (st.detail.isNotBlank()) lines += app.getString(R.string.sc_upd_report_detail, st.detail)
+            lines += app.getString(
+                R.string.sc_upd_report_device,
+                Build.MANUFACTURER,
+                Build.MODEL,
+                Build.VERSION.RELEASE ?: "?",
+                Build.VERSION.SDK_INT,
+            )
+            val freeMb = runCatching { app.cacheDir.usableSpace / (1024L * 1024L) }.getOrDefault(0L)
+            lines += app.getString(R.string.sc_upd_report_free, freeMb)
+            _effects.trySend(ScUpdateEffect.Report(ScUpdateReport.url(payload), lines.joinToString("\n")))
+        }
+    }
+
+    private fun errorText(error: UpdateError?): Int = when (error) {
+        UpdateError.Corrupt -> R.string.sc_upd_err_corrupt
+        UpdateError.Rejected -> R.string.sc_upd_err_rejected
+        UpdateError.InstallerMissing -> R.string.sc_upd_err_installer
+        else -> R.string.sc_upd_err_network
     }
 
     /** Вернулись в приложение: из установщика (отмена) или из настроек (разрешение). */
@@ -218,12 +275,12 @@ class ScUpdateViewModel internal constructor(
         if (_state.value.phase == UpdatePhase.Failed && !_state.value.forced) hide()
     }
 
-    private fun fail(code: Int, e: UpdateError) {
+    private fun fail(code: Int, e: UpdateError, detail: String = "") {
         // 1.7.3: пакет отвергнут проверкой — это ошибка нашей стороны (битый релиз, особенность Android), а не пользователя:
         // даже при обязательном обновлении не запираем его на экране «Повторить», а даём «Продолжить» в текущую версию.
         val forced = currentForced && e != UpdateError.Rejected
         if (!forced) declinedCode = code
-        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = e, forced = forced)
+        _state.value = ScUpdateUiState(UpdatePhase.Failed, error = e, forced = forced, detail = detail)
     }
 
     private fun hide() {

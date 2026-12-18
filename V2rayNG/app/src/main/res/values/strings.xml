@@ -616,4 +616,14 @@
     <string name="sc_upd_install_btn">Install</string>
     <string name="sc_upd_retry">Try again</string>
     <string name="sc_upd_browser">Download in browser</string>
+    <string name="sc_upd_report">Report a problem</string>
+    <string name="sc_upd_report_copied">Diagnostics copied — paste it into the support chat</string>
+    <string name="sc_upd_report_title">Siberia Connect — update failed</string>
+    <string name="sc_upd_report_ver">Version: %1$s (%2$d) → %3$s (%4$d)</string>
+    <string name="sc_upd_report_forced">Required update</string>
+    <string name="sc_upd_report_err">Error: %1$s</string>
+    <string name="sc_upd_report_detail">Details: %1$s</string>
+    <string name="sc_upd_report_device">Device: %1$s %2$s, Android %3$s (SDK %4$d)</string>
+    <string name="sc_upd_report_free">Free space in cache: %1$d MB</string>
+    <string name="sc_upd_report_closed">Installer was closed without installing</string>
 </resources>
