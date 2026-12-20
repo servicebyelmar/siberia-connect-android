@@ -218,15 +218,15 @@ class ScTvActivity : ComponentActivity() {
         text = label; textSize = size; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); isAllCaps = false
         minHeight = dp(64); isFocusable = true; isFocusableInTouchMode = true; setPadding(dp(24), dp(16), dp(24), dp(16)); background = bg(normal)
         if (primary) {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFBDF6FF.toInt(), 0xFF62DBF7.toInt()))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFB8D7D6.toInt(), 0xFFD9CFEE.toInt()))
                 .apply { cornerRadius = dp(14).toFloat() }
-            setTextColor(0xFF061726.toInt())
+            setTextColor(0xFF072331.toInt())
         }
         setOnFocusChangeListener { v, f ->
             v.background = if (primary && !f) GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFBDF6FF.toInt(), 0xFF62DBF7.toInt())
+                GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFB8D7D6.toInt(), 0xFFD9CFEE.toInt())
             ).apply { cornerRadius = dp(14).toFloat() } else bg(if (f) focused else normal, f)
-            if (primary) setTextColor(if (f) Color.WHITE else 0xFF061726.toInt())
+            if (primary) setTextColor(if (f) Color.WHITE else 0xFF072331.toInt())
             v.scaleX = if (f) 1.04f else 1f; v.scaleY = if (f) 1.04f else 1f
         }
     }
@@ -236,13 +236,13 @@ class ScTvActivity : ComponentActivity() {
     }
 
     private fun buildLayout() {
-        val root = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#050C15")); isFillViewport = true }
+        val root = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#041126")); isFillViewport = true }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
         }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(text("Siberia Connect TV", 32f, bold = true).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
-        head.addView(text("v${BuildConfig.VERSION_NAME}", 15f, "#94A3B8"))
+        head.addView(text("v${BuildConfig.VERSION_NAME}", 15f, "#B7CAE0"))
         page.addView(head, lp())
         wolf = ImageView(this).apply {
             setImageResource(R.drawable.sc_tv_wolf)
@@ -251,7 +251,7 @@ class ScTvActivity : ComponentActivity() {
             clipToOutline = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                colors = intArrayOf(0xFF152B3D.toInt(), 0xFF081523.toInt())
+                colors = intArrayOf(0xFF10233A.toInt(), 0xFF06192E.toInt())
                 gradientType = GradientDrawable.RADIAL_GRADIENT
                 gradientRadius = dp(82).toFloat()
                 setStroke(dp(2), 0xFF62DBF7.toInt())
@@ -267,7 +267,7 @@ class ScTvActivity : ComponentActivity() {
         }
         val wolfRow = FrameLayout(this).apply {
             addView(wolf, FrameLayout.LayoutParams(dp(156), dp(156), Gravity.CENTER))
-            val sound = tvButton("", "#152B3D", "#334155")
+            val sound = tvButton("", "#10233A", "#203B5A")
             fun updateSound() {
                 val enabled = appPrefs.getBoolean("wolf_sound", true)
                 sound.setText(if (enabled) R.string.sc_tv_wolf_sound_on else R.string.sc_tv_wolf_sound_off)
@@ -304,34 +304,34 @@ class ScTvActivity : ComponentActivity() {
 
         // ── главный экран ──
         mainView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(32), dp(28), dp(32), dp(28)); background = bg("#101F2B"); visibility = View.GONE
+            orientation = LinearLayout.VERTICAL; setPadding(dp(32), dp(28), dp(32), dp(28)); background = bg("#10233A"); visibility = View.GONE
         }
         tvStatus = text("", 28f, bold = true)
-        tvInfo = text("", 24f, "#CBD5E1")
+        tvInfo = text("", 24f, "#B7CAE0")
         tvMsg = text("", 24f, "#E9C37D")
-        btnConnect = tvButton("Подключить", "#005469", "#00677A", primary = true).apply {
+        btnConnect = tvButton("Подключить", "#10233A", "#185060", primary = true).apply {
             setPadding(dp(24), dp(26), dp(24), dp(26))
             setOnClickListener {
                 if (!busy && !running) playWolf()
                 toggleVpn()
             }
         }
-        btnLoc = tvButton("", "#152B3D", "#334155").apply { setOnClickListener { cycleLocation() } }
-        btnBoot = tvButton("", "#152B3D", "#334155").apply {
+        btnLoc = tvButton("", "#10233A", "#203B5A").apply { setOnClickListener { cycleLocation() } }
+        btnBoot = tvButton("", "#10233A", "#203B5A").apply {
             setOnClickListener { MmkvManager.encodeStartOnBoot(!MmkvManager.decodeStartOnBoot()); refreshUi() }
         }
         btnHelp = tvButton("Попросить помощи", "#715521", "#805E23").apply { visibility = View.GONE; setOnClickListener { openHelp() } }
-        btnLogout = tvButton("Выйти из аккаунта", "#152B3D", "#7F1D1D", 24f).apply { setOnClickListener { signedOut("вы вышли") } }
+        btnLogout = tvButton("Выйти из аккаунта", "#10233A", "#7F1D1D", 24f).apply { setOnClickListener { signedOut("вы вышли") } }
         mainView.addView(tvStatus); mainView.addView(tvInfo, lp(6)); mainView.addView(tvMsg, lp(6))
         mainView.addView(btnConnect, lp(22)); mainView.addView(btnHelp, lp(14)); mainView.addView(btnLoc, lp(14)); mainView.addView(btnBoot, lp(10)); mainView.addView(btnLogout, lp(10))
         page.addView(mainView, lp(24))
         helpView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(32), dp(28), dp(32), dp(28)); background = bg("#101F2B"); visibility = View.GONE
+            orientation = LinearLayout.VERTICAL; setPadding(dp(32), dp(28), dp(32), dp(28)); background = bg("#10233A"); visibility = View.GONE
         }
         hTitle = text("", 30f, bold = true)
-        hBody = text("", 24f, "#CBD5E1")
-        hA = tvButton("", "#005469", "#00677A", primary = true)
-        hB = tvButton("", "#152B3D", "#334155")
+        hBody = text("", 24f, "#B7CAE0")
+        hA = tvButton("", "#10233A", "#185060", primary = true)
+        hB = tvButton("", "#10233A", "#203B5A")
         helpView.addView(hTitle); helpView.addView(hBody, lp(14)); helpView.addView(hA, lp(24)); helpView.addView(hB, lp(12))
         page.addView(helpView, lp(24))
 
