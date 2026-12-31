@@ -1121,6 +1121,7 @@ function nyCheck(){ try{ fetch('/app/season.json',{cache:'no-store'}).then(funct
 function resume(){ syncState(); loadServers(); renderAll(); setTimeout(syncState,800); if(S.ny&&S.ny.advent&&Date.now()-AV.at>60000) advLoad(true); }
 document.addEventListener('visibilitychange',function(){ if(!document.hidden) resume(); });
 window.addEventListener('focus',resume);
+window.addEventListener('sc:subscription-ready',function(){ try{ loadAcc(); }catch(e){} try{ refreshSub(); }catch(e){} try{ syncState(); }catch(e){} try{ renderAll(); }catch(e){} });
 window.addEventListener('pageshow',resume);
 
 setInterval(function(){

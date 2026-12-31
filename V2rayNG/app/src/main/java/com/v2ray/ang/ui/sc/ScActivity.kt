@@ -248,6 +248,15 @@ class ScActivity : ComponentActivity() {
     private val secure by lazy { ScSecureStore.prefs(this) }
     private val account by lazy { ScAccount(secure) { devId() } }
 
+    /** Вход/активация без перезагрузки документа: страница сама подтягивает новый ключ и статус. */
+    private fun notifySubscriptionReady() {
+        runCatching {
+            if (::web.isInitialized) web.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('sc:subscription-ready'))", null
+            )
+        }
+    }
+
     private val activation =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             val link = r.data?.getStringExtra(ScActivationActivity.EXTRA_LINK)
@@ -258,7 +267,7 @@ class ScActivity : ComponentActivity() {
                     // «Загружаю…», при сбое — «Повторить» без повторного ввода ключа; серверы появляются сами, без перезапуска
                     if (!link.isNullOrEmpty()) secure.edit().putString(PENDING_SUB, link).apply()
                     val ok = if (!link.isNullOrEmpty()) loadSavedSub() else true
-                    runOnUiThread { if (::web.isInitialized) web.reload() }   // onPageFinished → syncToken отдаст странице НОВЫЙ вход
+                    runOnUiThread { notifySubscriptionReady() }   // без перезагрузки страницы: интерфейс обновляется по событию
                     if (ok) connectFlow()
                 }
             }
@@ -1745,7 +1754,7 @@ class ScActivity : ComponentActivity() {
                 if (r is ScAccount.Redeem.Ok) {
                     if (ScLock.isAllowedSubUrl(r.link)) runCatching { applySubAny(r.link) }
                     emit(JSONObject().put("type", "toast").put("text", "✅ Вход выполнен"))
-                    runOnUiThread { runCatching { web.reload() } }
+                    runOnUiThread { notifySubscriptionReady() }
                 } else {
                     val msg = when (r) {
                         is ScAccount.Redeem.Failed -> r.message
@@ -1765,7 +1774,7 @@ class ScActivity : ComponentActivity() {
                 if (r is ScAccount.Activation.Ok) {
                     if (ScLock.isAllowedSubUrl(r.link)) runCatching { applySubAny(r.link) }
                     emit(JSONObject().put("type", "toast").put("text", "✅ Устройство привязано заново"))
-                    runOnUiThread { runCatching { web.reload() } }
+                    runOnUiThread { notifySubscriptionReady() }
                 } else {
                     emit(JSONObject().put("type", "toast").put("text", "Не удалось перепривязать устройство"))
                 }
