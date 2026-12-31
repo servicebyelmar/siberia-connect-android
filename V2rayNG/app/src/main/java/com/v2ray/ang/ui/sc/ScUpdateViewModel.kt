@@ -74,11 +74,11 @@ class ScUpdateViewModel internal constructor(
     app: Application,
     private val backend: ScUpdateBackend,
     private val io: CoroutineDispatcher,
-    private val clock: () -> Long,
     private val offerFirst: Boolean = false,
+    private val clock: () -> Long,
 ) : AndroidViewModel(app) {
 
-    constructor(app: Application) : this(app, RealBackend(app), Dispatchers.IO, System::currentTimeMillis, true)
+    constructor(app: Application) : this(app, RealBackend(app), Dispatchers.IO, offerFirst = true, clock = System::currentTimeMillis)
 
     private val _state = MutableStateFlow(ScUpdateUiState())
     val state: StateFlow<ScUpdateUiState> = _state.asStateFlow()
