@@ -22,11 +22,23 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
 
-      - name: Fetch signed APKs from release branches
+      - name: Fetch latest signed APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -e
           mkdir -p out
-          curl -fsSL -o mobile.apk https://raw.githubusercontent.com/${{ github.repository }}/signed-apk-139/signed/SiberiaConnect_1.8.2_universal.apk
-          curl -fsSL -o tv.apk https://raw.githubusercontent.com/${{ github.repository }}/signed-tv-apk-141/signed/SiberiaConnectTV_1.3.2_universal.apk
+          pick() {
+            local prefix="$1" field="$2" out="$3"
+            local refs br file
+            refs=$(git ls-remote --heads "https://github.com/${{ github.repository }}.git" "refs/heads/${prefix}*" | awk '{print $2}' | sed 's#refs/heads/##')
+            br=$(echo "$refs" | sort -t- -k"$field" -n | tail -1)
+            file=$(gh api "repos/${{ github.repository }}/contents/signed?ref=$br" --jq '.[].name' | grep universal | head -1)
+            echo "$prefix -> $br / $file"
+            curl -fsSL -o "$out" "https://raw.githubusercontent.com/${{ github.repository }}/$br/signed/$file"
+          }
+          pick signed-apk- 3 mobile.apk
+          pick signed-tv-apk- 4 tv.apk
           ls -la *.apk
 
       - name: Emulator run
@@ -41,7 +53,6 @@ jobs:
           script: |
             set +e
             adb shell settings put global hide_error_dialogs 1
-            adb shell settings put secure show_ime_with_hard_keyboard 0
             adb install -r mobile.apk
             adb shell pm grant com.siberiaconnect.vpn android.permission.POST_NOTIFICATIONS
             adb shell settings put system accelerometer_rotation 0
@@ -49,18 +60,18 @@ jobs:
             adb shell am start -n com.siberiaconnect.vpn/com.v2ray.ang.ui.sc.ScActivity
             sleep 15
             adb exec-out screencap -p > out/mobile-1.png
-            adb shell dumpsys window | grep -E "mCurrentFocus" | head -3
-            # следующий экран (если открыт онбординг/предупреждение) — назад и ещё снимок
-            adb shell input keyevent KEYCODE_BACK
-            sleep 3
+            adb shell input tap 936 1620
+            sleep 6
             adb exec-out screencap -p > out/mobile-2.png
+            adb shell input tap 936 1620
+            sleep 6
+            adb exec-out screencap -p > out/mobile-3.png
             adb shell settings put system user_rotation 1
-            sleep 7
+            sleep 6
             adb exec-out screencap -p > out/mobile-landscape.png
             adb shell settings put system user_rotation 0
             sleep 3
             adb logcat -d -t 600 > out/mobile-logcat.txt
-            # ТВ-приложение (отдельный пакет …vpn.tv), принудительно альбомное
             adb install -r tv.apk
             adb shell am start -n com.siberiaconnect.vpn.tv/com.v2ray.ang.ui.sc.ScTvActivity
             sleep 12
@@ -72,9 +83,6 @@ jobs:
             adb shell input keyevent KEYCODE_DPAD_CENTER
             sleep 8
             adb exec-out screencap -p > out/tv-2.png
-            adb shell input keyevent KEYCODE_DPAD_DOWN
-            sleep 2
-            adb exec-out screencap -p > out/tv-3.png
             adb logcat -d -t 600 > out/tv-logcat.txt
 
       - name: Upload screenshots

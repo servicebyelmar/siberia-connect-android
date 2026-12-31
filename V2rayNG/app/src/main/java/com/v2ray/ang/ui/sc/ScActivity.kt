@@ -605,6 +605,12 @@ class ScActivity : ComponentActivity() {
      * CSS и расчёт масштаба лежат в APK (assets/compact/) — сервер на них не влияет, обновление приходит с клиентом.
      */
     private fun injectCompact(view: WebView) {
+        if (!iceMode) {
+            // Compact-оболочка как в Windows: своя вёрстка поверх страницы кабинета (/app/)
+            val ui = runCatching { assets.open("compact/compact-ui.js").bufferedReader().use { it.readText() } }.getOrNull()
+            if (!ui.isNullOrBlank()) view.evaluateJavascript(ui, null)
+            return
+        }
         val css = runCatching { assets.open("compact/compact.css").bufferedReader().use { it.readText() } }.getOrNull() ?: return
         val js = runCatching { assets.open("compact/compact.js").bufferedReader().use { it.readText() } }.getOrNull().orEmpty()
         val cssCode = "(function(){try{var s=document.getElementById('sc-cmp-css');" +
@@ -1717,6 +1723,53 @@ class ScActivity : ComponentActivity() {
         /** 1.2.6: окно «Ключ, код или номер» (то же, что при блокировке/активации). */
         @JavascriptInterface
         fun redeemDialog() { if (!bridgeOk()) return; this@ScActivity.openActivation() }
+
+        /** Compact-слой (как в Windows): платформа, проверка обновлений, вход по коду/ключу. */
+        @JavascriptInterface
+        fun platform(): String = "android"
+
+        @JavascriptInterface
+        fun updateVersion(): String { if (!bridgeOk()) return ""; return updVm.state.value.version }
+
+        @JavascriptInterface
+        fun checkUpdate() { if (!bridgeOk() || iceTest) return; runOnUiThread { updVm.manual() } }
+
+        @JavascriptInterface
+        fun redeem(code: String) {
+            if (!bridgeOk()) return
+            val input = code.trim()
+            if (input.isEmpty()) return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val r = runCatching { account.redeem(input) }.getOrNull()
+                if (r is ScAccount.Redeem.Ok) {
+                    applyActiveLink(r.link)
+                    emit(JSONObject().put("type", "toast").put("text", "✅ Вход выполнен"))
+                    runOnUiThread { runCatching { web.reload() } }
+                } else {
+                    val msg = when (r) {
+                        is ScAccount.Redeem.Failed -> r.message
+                        is ScAccount.Redeem.WaitTelegram -> r.message
+                        else -> "Не удалось войти — проверьте ключ или код"
+                    }
+                    emit(JSONObject().put("type", "toast").put("text", msg))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun rebind() {
+            if (!bridgeOk()) return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val r = runCatching { account.rebind() }.getOrNull()
+                if (r is ScAccount.Activation.Ok) {
+                    applyActiveLink(r.link)
+                    emit(JSONObject().put("type", "toast").put("text", "✅ Устройство привязано заново"))
+                    runOnUiThread { runCatching { web.reload() } }
+                } else {
+                    emit(JSONObject().put("type", "toast").put("text", "Не удалось перепривязать устройство"))
+                }
+            }
+        }
 
         /** apk_v4: трафик приложения (весь VPN идёт через него) и время подключения */
         @JavascriptInterface

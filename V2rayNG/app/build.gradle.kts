@@ -82,7 +82,8 @@ android {
         // Официальное приложение: прежний пакет com.siberiaconnect.vpn, интерфейс «Сибирский хребет» встроен в APK (src/icetest/assets/ice)
         create("mobile") {
             dimension = "form"
-            buildConfigField("boolean", "ICE_UI", "true")
+            // Compact-оболочка как в Windows (compact-ui.js) поверх страницы кабинета /app/; встроенный ice-интерфейс остаётся у тестовой сборки
+            buildConfigField("boolean", "ICE_UI", "false")
         }
         create("tv") {
             dimension = "form"
