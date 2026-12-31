@@ -1,0 +1,70 @@
+name: APK screenshots
+
+# Снимки экранов собранных APK (мобильного и ТВ) в эмуляторе — только для просмотра, ничего не публикует.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Fetch signed APKs from release branches
+        run: |
+          mkdir -p out
+          curl -fsSL -o mobile.apk https://raw.githubusercontent.com/${{ github.repository }}/signed-apk-139/signed/SiberiaConnect_1.8.2_universal.apk
+          curl -fsSL -o tv.apk https://raw.githubusercontent.com/${{ github.repository }}/signed-tv-apk-141/signed/SiberiaConnectTV_1.3.2_universal.apk
+          ls -la *.apk
+
+      - name: Emulator run
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set +e
+            adb install -r mobile.apk
+            adb shell settings put system accelerometer_rotation 0
+            adb shell settings put system user_rotation 0
+            adb shell am start -n com.siberiaconnect.vpn/com.v2ray.ang.ui.sc.ScActivity
+            sleep 15
+            adb exec-out screencap -p > out/mobile-portrait.png
+            adb shell dumpsys window | grep -E "mCurrentFocus" | head -3
+            # альбомная ориентация того же экрана
+            adb shell settings put system user_rotation 1
+            sleep 6
+            adb exec-out screencap -p > out/mobile-landscape.png
+            adb shell settings put system user_rotation 0
+            sleep 3
+            adb logcat -d -t 400 > out/mobile-logcat.txt
+            # ТВ-приложение (отдельный пакет …vpn.tv), принудительно альбомное
+            adb install -r tv.apk
+            adb shell am start -n com.siberiaconnect.vpn.tv/com.v2ray.ang.ui.sc.ScTvActivity
+            sleep 12
+            adb exec-out screencap -p > out/tv-1.png
+            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            sleep 2
+            adb exec-out screencap -p > out/tv-2.png
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 2
+            adb exec-out screencap -p > out/tv-3.png
+            adb logcat -d -t 400 > out/tv-logcat.txt
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: apk-screens
+          path: out/*
