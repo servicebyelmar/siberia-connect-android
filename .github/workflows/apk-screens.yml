@@ -41,31 +41,37 @@ jobs:
           script: |
             set +e
             adb install -r mobile.apk
+            adb shell pm grant com.siberiaconnect.vpn android.permission.POST_NOTIFICATIONS
             adb shell settings put system accelerometer_rotation 0
             adb shell settings put system user_rotation 0
             adb shell am start -n com.siberiaconnect.vpn/com.v2ray.ang.ui.sc.ScActivity
             sleep 15
-            adb exec-out screencap -p > out/mobile-portrait.png
+            adb exec-out screencap -p > out/mobile-1.png
             adb shell dumpsys window | grep -E "mCurrentFocus" | head -3
-            # альбомная ориентация того же экрана
+            # следующий экран (если открыт онбординг/предупреждение) — назад и ещё снимок
+            adb shell input keyevent KEYCODE_BACK
+            sleep 3
+            adb exec-out screencap -p > out/mobile-2.png
             adb shell settings put system user_rotation 1
-            sleep 6
+            sleep 7
             adb exec-out screencap -p > out/mobile-landscape.png
             adb shell settings put system user_rotation 0
             sleep 3
-            adb logcat -d -t 400 > out/mobile-logcat.txt
+            adb logcat -d -t 600 > out/mobile-logcat.txt
             # ТВ-приложение (отдельный пакет …vpn.tv), принудительно альбомное
             adb install -r tv.apk
             adb shell am start -n com.siberiaconnect.vpn.tv/com.v2ray.ang.ui.sc.ScTvActivity
             sleep 12
             adb exec-out screencap -p > out/tv-1.png
-            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 6
             adb exec-out screencap -p > out/tv-2.png
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
             adb exec-out screencap -p > out/tv-3.png
-            adb logcat -d -t 400 > out/tv-logcat.txt
+            adb logcat -d -t 600 > out/tv-logcat.txt
 
       - name: Upload screenshots
         if: always()
