@@ -569,7 +569,7 @@
     <string name="sub_info_open_page">Открыть страницу подписки</string>
     <string name="sub_info_unlimited">Без ограничений</string>
 
-    <string name="sc_act_title">Вход в Siberia Connect</string>
+    <string name="sc_act_title">Подключение к Siberia Connect</string>
     <string name="sc_act_hint">Вставьте что угодно из этого: ключ или ссылку подписки, код VPN-XXXX-XXXX (из приглашения или с сайта, действует 30 минут), код восстановления SC-XXXXX-XXXXX или номер подписки. Приложение само поймёт, что это. По номеру вход подтверждается в Telegram.</string>
     <string name="sc_act_code_label">Ключ, код или номер</string>
     <string name="sc_act_button">Войти</string>
@@ -584,9 +584,18 @@
     <string name="sc_rebind_body">Прошло 72 часа. Ключ привязан к «%1$s». После переноса там он перестанет работать.</string>
     <string name="sc_rebind_body_generic">Прошло 72 часа. После переноса ключ перестанет работать на прежнем устройстве.</string>
     <string name="sc_rebind_button">Перепривязать на это устройство</string>
-    <string name="sc_auth_title">Вход в Siberia Connect</string>
-    <string name="sc_auth_qr_title">Быстрый вход через Telegram или сайт</string>
-    <string name="sc_auth_qr_hint">Отсканируйте камерой телефона или откройте в Telegram, чтобы подтвердить вход в один клик.</string>
+    <string name="sc_auth_title">Вход по ключу доступа</string>
+    <string name="sc_auth_subtitle">Уникальный ключ, выданный вам для подключения</string>
+    <string name="sc_auth_key_placeholder">Введите ключ доступа</string>
+    <string name="sc_auth_go">Продолжить</string>
+    <string name="sc_auth_tg">Войти через Telegram</string>
+    <string name="sc_auth_help">Нужна помощь?</string>
+    <string name="sc_auth_consent_a">Подтверждая вход, вы соглашаетесь с нашей </string>
+    <string name="sc_auth_consent_link">политикой конфиденциальности</string>
+    <string name="sc_auth_hint_a">Ключ можно получить в личном кабинете </string>
+    <string name="sc_auth_hint_b"> или в телеграм-боте </string>
+    <string name="sc_auth_qr_title">Быстрое подключение через Telegram или сайт</string>
+    <string name="sc_auth_qr_hint">Сканируйте код или откройте его в Telegram, чтобы подключиться в один клик.</string>
     <string name="sc_auth_qr_desc">QR-код для входа</string>
     <string name="sc_auth_code_caption">Или введите этот код в боте:</string>
     <string name="sc_auth_loading">Готовим код…</string>
@@ -597,7 +606,6 @@
     <string name="sc_auth_open">Открыть для подтверждения</string>
     <string name="sc_auth_key_title">Войдите по мастер-ключу</string>
     <string name="sc_auth_key_label">Мастер-ключ</string>
-    <string name="sc_auth_paste">Вставить</string>
     <string name="sc_auth_login">Войти по ключу</string>
     <string name="sc_auth_where">Мастер-ключ доступен в личном кабинете на сайте или в Telegram-боте</string>
     <string name="sc_auth_help_title">Как получить мастер-ключ?</string>

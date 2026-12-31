@@ -1,0 +1,65 @@
+/* Siberia Connect Compact — адаптивный слой Android-приложения (инжектится из APK на onPageFinished).
+   Подбирает масштаб экрана под размер дисплея (zoom через --sc-z / --sc-z-fit), убирает сдвиги,
+   даёт запас под системные панели и фон #090E17 до отрисовки страницы. */
+
+html.sc-cmp {
+  background: #090E17 !important;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.sc-cmp body {
+  background: #090E17;
+  overscroll-behavior: none;
+}
+
+/* Экран внутри WebView масштабируется целиком: вёрстка считает себя шириной ~390 CSS px,
+   а на устройстве занимает ровно ширину экрана (иначе на 320–360 px не влезает). */
+html.sc-cmp .screen.on:not(#s-home) {
+  zoom: var(--sc-z, 1);
+}
+
+/* Главный экран подгоняется ещё и по высоте (альбомная ориентация, невысокие экраны). */
+html.sc-cmp #s-home.on {
+  zoom: var(--sc-z-fit, 1);
+}
+
+/* Нижняя навигация остаётся читаемой и не заезжает на системные панели. */
+html.sc-cmp .nav {
+  bottom: max(0px, env(safe-area-inset-bottom, 0px)) !important;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* Аккуратные отступы при вырезе/статус-баре, если WebView отдаёт safe-area. */
+html.sc-cmp .screen {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  box-sizing: border-box;
+}
+
+/* Вся страница — приложение: не выделяем текст случайным долгим тапом, поля ввода оставляем. */
+html.sc-cmp body,
+html.sc-cmp button,
+html.sc-cmp a,
+html.sc-cmp .nav {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.sc-cmp input,
+html.sc-cmp textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Невысокие / альбомные экраны: убираем декоративные кольца и сжимаем вертикальные отступы. */
+html.sc-cmp.sc-cmp-short .nxstage {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+html.sc-cmp.sc-cmp-short #s-home .nxau,
+html.sc-cmp.sc-cmp-short #s-home .nxg {
+  opacity: .55;
+}

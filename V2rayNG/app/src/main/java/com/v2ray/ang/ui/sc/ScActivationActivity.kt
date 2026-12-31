@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,24 +56,27 @@ class ScActivationActivity : BaseComponentActivity() {
             }
         }
         SiberiaArcticTheme {
-        Scaffold(containerColor = SiberiaColors.Bg) { inner ->
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(inner)
-                    .consumeWindowInsets(inner)
-                    .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (st.lockUntilMs > 0L) LockContent(st.lockUntilMs, st.lockDeviceName, vm::onLockExpired)
-                else {
-                    Text(stringResource(R.string.sc_auth_title), style = MaterialTheme.typography.headlineSmall)
-                    ScAuthContent(st, vm::onCodeChange, vm::submit, vm::newPairing, vm::resumePairing, vm::pausePairing)
+            Scaffold(containerColor = ScAuthBg) { inner ->
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(inner)
+                        .consumeWindowInsets(inner)
+                        .imePadding(),
+                ) {
+                    if (st.lockUntilMs > 0L) {
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) { LockContent(st.lockUntilMs, st.lockDeviceName, vm::onLockExpired) }
+                    } else {
+                        ScAuthContent(st, vm::onCodeChange, vm::submit, vm::newPairing, vm::resumePairing, vm::pausePairing)
+                    }
                 }
             }
-        }
         }
     }
 }

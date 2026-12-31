@@ -25,6 +25,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.ScLock
 import com.v2ray.ang.handler.SettingsChangeManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.security.ContentSafety
 import com.v2ray.ang.handler.SubscriptionInfoParser
 import com.v2ray.ang.ui.AboutActivity
 import com.v2ray.ang.ui.backup.BackupActivity
@@ -245,7 +246,8 @@ class MainActivity : HelperBaseComponentActivity() {
     private fun importClipboard() {
         try {
             val text = Utils.getClipboard(this)
-            mainViewModel.onAction(MainAction.ImportBatchConfig(text))
+            val safe = ContentSafety.textOrNull(text.toByteArray(Charsets.UTF_8)) ?: throw IllegalArgumentException("Неподдерживаемый бинарный формат")
+            mainViewModel.onAction(MainAction.ImportBatchConfig(safe))
         } catch (e: Exception) {
             LogUtil.e(AppConfig.TAG, "Failed to import config from clipboard", e)
         }
@@ -255,8 +257,9 @@ class MainActivity : HelperBaseComponentActivity() {
         launchFileChooser { uri ->
             if (uri == null) return@launchFileChooser
             try {
-                contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                    mainViewModel.onAction(MainAction.ImportBatchConfig(reader.readText()))
+                contentResolver.openInputStream(uri)?.use { input ->
+                    val safe = ContentSafety.textOrNull(input.readBytes()) ?: throw IllegalArgumentException("Неподдерживаемый бинарный формат")
+                    mainViewModel.onAction(MainAction.ImportBatchConfig(safe))
                 }
             } catch (e: Exception) {
                 LogUtil.e(AppConfig.TAG, "Failed to read content from URI", e)

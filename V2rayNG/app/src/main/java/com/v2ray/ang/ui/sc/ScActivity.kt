@@ -43,6 +43,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.v2ray.ang.AppConfig
+import com.v2ray.ang.security.ContentSafety
 import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.core.CoreConfigManager
 import com.v2ray.ang.core.CoreNativeManager
@@ -444,6 +445,7 @@ class ScActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
+                if (ContentSafety.isForbiddenLocalUri(uri)) return true
                 if (ScWebPolicy.isTrustedNavigation(uri.toString(), allowedAuthorities)) return false
                 if (ScWebPolicy.isOwnAssetUrl(uri.toString())) return false
                 openExternal(uri.toString())
@@ -490,6 +492,7 @@ class ScActivity : ComponentActivity() {
                     homeLoaded = true
                     homeHandler.removeCallbacksAndMessages(null)
                     if (iceMode) onCabinetOpened(view)
+                    injectCompact(view)   // адаптивный Compact-слой из APK (масштаб/отступы под экран)
                 }
                 if (uri?.authority in allowedAuthorities) {
                     val did = JSONObject.quote(devId())
@@ -595,6 +598,20 @@ class ScActivity : ComponentActivity() {
                 web.evaluateJavascript("window.scNative && window.scNative($ev)", null)
             }
         }
+    }
+
+    /**
+     * Compact-слой: адаптив интерфейса под размер экрана (масштаб вёрстки, отступы, фон #090E17).
+     * CSS и расчёт масштаба лежат в APK (assets/compact/) — сервер на них не влияет, обновление приходит с клиентом.
+     */
+    private fun injectCompact(view: WebView) {
+        val css = runCatching { assets.open("compact/compact.css").bufferedReader().use { it.readText() } }.getOrNull() ?: return
+        val js = runCatching { assets.open("compact/compact.js").bufferedReader().use { it.readText() } }.getOrNull().orEmpty()
+        val cssCode = "(function(){try{var s=document.getElementById('sc-cmp-css');" +
+            "if(!s){s=document.createElement('style');s.id='sc-cmp-css';(document.head||document.documentElement).appendChild(s);}" +
+            "s.textContent=${JSONObject.quote(css)};}catch(e){}})()"
+        view.evaluateJavascript(cssCode, null)
+        if (js.isNotBlank()) view.evaluateJavascript(js, null)
     }
 
     /**

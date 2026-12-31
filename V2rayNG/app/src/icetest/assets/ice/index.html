@@ -128,10 +128,6 @@ h2{font-size:1rem;font-weight:700;color:var(--mut);margin:1.5rem 0 .5rem}
 #ny-snow{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
 #ny-snow i{position:absolute;top:-12px;border-radius:50%;background:#fff;filter:blur(.4px);animation:nyfall linear infinite}
 @keyframes nyfall{to{transform:translate3d(var(--dx,20px),105vh,0)}}
-#ny-garland{position:fixed;left:0;right:0;top:0;height:12px;pointer-events:none;z-index:6;display:flex;justify-content:space-around}
-#ny-garland b{width:7px;height:9px;border-radius:50%;margin-top:2px;background:currentColor;box-shadow:0 0 8px currentColor;animation:nyblink 2.4s ease-in-out infinite}
-#ny-garland b:nth-child(4n+1){color:#ff5a5a}#ny-garland b:nth-child(4n+2){color:#ffd25a;animation-delay:.6s}#ny-garland b:nth-child(4n+3){color:#5ad7ff;animation-delay:1.2s}#ny-garland b:nth-child(4n){color:#7dff9a;animation-delay:1.8s}
-@keyframes nyblink{50%{opacity:.35}}
 .nychip{display:flex;align-items:center;justify-content:center;gap:.4rem;margin:.6rem auto 0;padding:.5rem 1rem;border-radius:999px;background:rgba(255,90,90,.12);border:1px solid rgba(255,120,120,.45);color:#ffd9d9;font-weight:700;font-size:.92rem}
 .nychip[hidden]{display:none}
 /* advent_v3 «Ледяное окошко»: плашка видна, только когда окошко можно открыть; после подарка тает */
@@ -153,7 +149,6 @@ h2{font-size:1rem;font-weight:700;color:var(--mut);margin:1.5rem 0 .5rem}
 @keyframes nygift{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(-4px) rotate(-6deg)}}
 .agift b{display:block;font-size:1.1rem;color:#fff3cf}.agift em{display:block;font-style:normal;margin-top:.3rem;color:#ffd98a;font-size:.9rem}
 .agift .nx{margin-top:.7rem;color:var(--mut);font-size:.82rem}.agift .nx span{display:block;margin-top:.2rem;font-size:1.4rem;font-weight:800;color:#bff3ff;font-variant-numeric:tabular-nums;letter-spacing:.04em}
-@media (prefers-reduced-motion:reduce){#ny-snow{display:none}#ny-garland b{animation:none}.nychip.in,.nychip.out,.agrid button.flip,.agift,.agift .gi{animation:none}.ny-conf{display:none}}
 .kbox{margin:.2rem var(--gut) .2rem;padding:.75rem .85rem;border-radius:10px;background:var(--bg);border:1px solid var(--line);font:700 1rem/1.2 ui-monospace,monospace;letter-spacing:.06em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kpad{padding:.8rem var(--gut)}.kpad .acts{display:flex;gap:.6rem;margin-top:.7rem}.kpad .acts .btn{flex:1}
 .dev{display:flex;align-items:center;gap:.75rem;padding:.75rem var(--gut);border-top:1px solid var(--line)}
@@ -975,7 +970,7 @@ $('srvRow').addEventListener('click',function(){ go('servers'); });
 $('nyChip').addEventListener('click',function(){ go('settings'); openAdvent(); });
 $('tgauge').addEventListener('click',function(){ go('settings'); S.sub='acct'; renderSettings(); loadAcc(); });
 
-/* ny_v1: снег, гирлянда и календарь — пока сервер говорит, что праздник */
+/* ny_v1: снег и календарь — пока сервер говорит, что праздник */
 function nyStart(st){
   S.ny=st||null; if(!st||!st.on) return;
   if(!$('ny-snow')){
@@ -983,7 +978,6 @@ function nyStart(st){
     for(var i=0;i<22;i++){ var f=document.createElement('i'), z=3+Math.random()*5;
       f.style.cssText='left:'+Math.random()*100+'%;width:'+z+'px;height:'+z+'px;opacity:'+(.3+Math.random()*.5)+';animation-duration:'+(8+Math.random()*10)+'s;animation-delay:-'+Math.random()*14+'s;--dx:'+(Math.random()*60-30)+'px'; s.appendChild(f); }
     document.body.appendChild(s);
-    var g=document.createElement('div'); g.id='ny-garland'; g.setAttribute('aria-hidden','true'); for(var j=0;j<16;j++) g.appendChild(document.createElement('b')); document.body.appendChild(g);
   }
   if(st.advent) advLoad(true);
   else if(st.ny_days){ $('nyChipT').textContent='До Нового года '+st.ny_days+' '+plural(st.ny_days,'день','дня','дней'); $('nyChip').hidden=false; $('nyChip').disabled=true; }
