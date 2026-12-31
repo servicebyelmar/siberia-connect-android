@@ -71,7 +71,7 @@ jobs:
             adb exec-out screencap -p > out/mobile-landscape.png
             adb shell settings put system user_rotation 0
             sleep 3
-            adb logcat -d -t 600 > out/mobile-logcat.txt
+            adb logcat -d -t 4000 | grep -iE "ScWeb|chromium|console" > out/mobile-logcat.txt
             adb install -r tv.apk
             adb shell am start -n com.siberiaconnect.vpn.tv/com.v2ray.ang.ui.sc.ScTvActivity
             sleep 12
