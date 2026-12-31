@@ -1,0 +1,2 @@
+8ef25ea897284b64ee365eb24cc334b526f3fc380b2d9d3945f5bf91515ecfa1  SiberiaConnect_1.8.2_arm64-v8a.apk
+3df44e1b6b2a623c9a19f84de305a61f0236bf1a06d1de320244ad1aa7c5e4fd  SiberiaConnect_1.8.2_universal.apk
