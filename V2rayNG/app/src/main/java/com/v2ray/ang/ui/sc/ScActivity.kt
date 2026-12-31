@@ -441,7 +441,7 @@ class ScActivity : ComponentActivity() {
             userAgentString = "$userAgentString SiberiaConnectApp/${BuildConfig.VERSION_NAME}"
         }
         web.addJavascriptInterface(Bridge(), "SCNative")
-        web.webChromeClient = WebChromeClient()
+        web.webChromeClient = object : WebChromeClient() { override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean { android.util.Log.i("ScWeb", "console: " + m.message() + " @" + m.lineNumber()); return true } }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
@@ -608,7 +608,7 @@ class ScActivity : ComponentActivity() {
         if (!iceMode) {
             // Compact-оболочка как в Windows: своя вёрстка поверх страницы кабинета (/app/)
             val ui = runCatching { assets.open("compact/compact-ui.js").bufferedReader().use { it.readText() } }.getOrNull()
-            if (!ui.isNullOrBlank()) view.evaluateJavascript(ui, null)
+            if (!ui.isNullOrBlank()) view.evaluateJavascript(ui, null) { r -> android.util.Log.i("ScWeb", "compact injected: " + runCatching { view.url }.getOrNull()) }
             return
         }
         val css = runCatching { assets.open("compact/compact.css").bufferedReader().use { it.readText() } }.getOrNull() ?: return
