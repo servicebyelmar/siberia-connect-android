@@ -3,9 +3,11 @@
    своя верхняя полоса (перетаскивание + ×), нижняя навигация VPN / Настройки / Профиль,
    главный экран без прокрутки, вкладка «Настройки», реферальная карточка внутри «Профиля». */
 (function () {
-  var ANDROID = window.SCNative && window.SCNative.platform === "android";
-  if (ANDROID) { try { var _ast = document.createElement("style"); _ast.id = "sc-android-css"; _ast.textContent = ".sc-x{display:none!important}.sc-top{cursor:default!important}"; (document.head || document.documentElement).appendChild(_ast); } catch (e) {} }
-  if (window.top !== window || !window.SCNative || (window.SCNative.platform !== 'windows' && window.SCNative.platform !== 'android') || location.protocol !== 'https:') return;
+  var PLAT = "";
+  try { PLAT = (typeof window.SCNative.platform === "function") ? String(window.SCNative.platform() || "") : String((window.SCNative && window.SCNative.platform) || ""); } catch (e) {}
+  var ANDROID = PLAT === "android";
+  if (ANDROID && window.SCNative) { try { var _ast = document.createElement("style"); _ast.id = "sc-android-css"; _ast.textContent = ".sc-x{display:none!important}.sc-top{cursor:default!important}"; (document.head || document.documentElement).appendChild(_ast); } catch (e) {} }
+  if (window.top !== window || !window.SCNative || (PLAT !== 'windows' && PLAT !== 'android') || location.protocol !== 'https:') return;
   window.__scCompact = 1;
   try { if (localStorage.getItem('sc_snow') === '0') document.documentElement.classList.add('sc-nosnow'); } catch (e) {}
   window.__scReport = function (m) { try { window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify({ cmd: 'uiError', args: [String(m)] })); } catch (e) {} };
@@ -806,7 +808,7 @@
     var did = '';
     try { did = window.SCNative.deviceId() || ''; } catch (e) {}
     if (!did) { AU.phase = 'error'; auOv('Обновите приложение, чтобы войти по QR', false); return; }
-    auPost('tv/pair/start', { did: did, device_name: (window.SCNative.platform === 'android' ? 'Android · ' : 'Windows · ') + (window.SCNative.version ? 'Siberia Connect ' + window.SCNative.version() : 'ПК') }).then(function (d) {
+    auPost('tv/pair/start', { did: did, device_name: (ANDROID ? 'Android · ' : 'Windows · ') + (window.SCNative.version ? 'Siberia Connect ' + window.SCNative.version() : 'ПК') }).then(function (d) {
       if (!d || !d.ok || !d.pair_id) { AU.phase = 'error'; auOv((d && d.error) || 'Не удалось получить код. Проверьте интернет.', true); return; }
       AU.pair = d; AU.ends = Date.now() + (d.expires_in || 600) * 1000; AU.phase = 'wait';
       $('sc-au-img').innerHTML = qrSvg(d.qr_url);
