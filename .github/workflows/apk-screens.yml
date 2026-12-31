@@ -3,6 +3,11 @@ name: APK screenshots
 # Снимки экранов собранных APK (мобильного и ТВ) в эмуляторе — только для просмотра, ничего не публикует.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'release/android-1.8.1'
+    paths:
+      - '.github/workflows/apk-screens.yml'
 
 permissions:
   contents: read
