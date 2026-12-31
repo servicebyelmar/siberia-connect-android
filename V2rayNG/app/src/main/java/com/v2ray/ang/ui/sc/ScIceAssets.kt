@@ -46,7 +46,7 @@ internal class ScIceAssets(private val context: Context) {
             )
         }
         // сцена «Сибирский хребет» главного экрана: два слоя одной геометрии (assets/ice/ridge-off.webp, ridge-on.webp)
-        if (p == PATH + "ridge-off.webp" || p == PATH + "ridge-on.webp") {
+        if (p == PATH + "ridge-off.webp" || p == PATH + "ridge-on.webp" || p == PATH + "wordmark.webp") {
             val img = runCatching { context.assets.open("ice/" + p.removePrefix(PATH)) }.getOrNull() ?: return null
             return WebResourceResponse(
                 "image/webp", null, 200, "OK",
