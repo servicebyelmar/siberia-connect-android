@@ -1,0 +1,2 @@
+b34cd48c63bff6be60782733768aedc31ad9a69ead34019cbd3df68e16e4a1a5  SiberiaConnectTV_1.3.2_arm64-v8a.apk
+dd2813a9e357085d712157a51949a457dcac498334b4ee29cbee2e3b08d28e07  SiberiaConnectTV_1.3.2_universal.apk
