@@ -1742,7 +1742,7 @@ class ScActivity : ComponentActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 val r = runCatching { account.redeem(input) }.getOrNull()
                 if (r is ScAccount.Redeem.Ok) {
-                    applyActiveLink(r.link)
+                    if (ScLock.isAllowedSubUrl(r.link)) runCatching { applySubAny(r.link) }
                     emit(JSONObject().put("type", "toast").put("text", "✅ Вход выполнен"))
                     runOnUiThread { runCatching { web.reload() } }
                 } else {
@@ -1762,7 +1762,7 @@ class ScActivity : ComponentActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 val r = runCatching { account.rebind() }.getOrNull()
                 if (r is ScAccount.Activation.Ok) {
-                    applyActiveLink(r.link)
+                    if (ScLock.isAllowedSubUrl(r.link)) runCatching { applySubAny(r.link) }
                     emit(JSONObject().put("type", "toast").put("text", "✅ Устройство привязано заново"))
                     runOnUiThread { runCatching { web.reload() } }
                 } else {
