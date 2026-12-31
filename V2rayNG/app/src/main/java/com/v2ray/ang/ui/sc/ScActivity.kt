@@ -608,7 +608,7 @@ class ScActivity : ComponentActivity() {
         if (!iceMode) {
             // Compact-оболочка как в Windows: своя вёрстка поверх страницы кабинета (/app/)
             val ui = runCatching { assets.open("compact/compact-ui.js").bufferedReader().use { it.readText() } }.getOrNull()
-            if (!ui.isNullOrBlank()) view.evaluateJavascript(ui, null) { r -> android.util.Log.i("ScWeb", "compact injected: " + runCatching { view.url }.getOrNull()) }
+            if (!ui.isNullOrBlank()) view.evaluateJavascript(ui) { r -> android.util.Log.i("ScWeb", "compact injected " + r) }
             return
         }
         val css = runCatching { assets.open("compact/compact.css").bufferedReader().use { it.readText() } }.getOrNull() ?: return
