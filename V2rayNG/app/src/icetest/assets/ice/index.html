@@ -221,6 +221,10 @@ ol.rules li{margin:.2rem 0}
 .hhead{display:flex;align-items:center;gap:.35rem;margin:.05rem 0 .55rem}
 .hhead .brand{flex:1;color:var(--tx);font-size:1rem;font-weight:800;letter-spacing:.01em}
 .hhead .brand .wm{display:block;width:132px;max-width:58vw;height:auto}
+.ntf{display:flex;gap:.65rem;align-items:flex-start;padding:.7rem .8rem;margin:.45rem 0;border-radius:12px;background:var(--panel2);border:1px solid var(--line)}
+.ntf i{font-style:normal;font-size:1.05rem;line-height:1.2}
+.ntf b{display:block;font-size:.95rem;color:var(--tx)}
+.ntf span{display:block;font-size:.82rem;color:var(--mut);margin-top:.15rem;line-height:1.35}
 .hic{width:2.5rem;height:2.5rem;display:grid;place-items:center;border-radius:12px;color:var(--mut)}
 .hic:active{background:var(--panel2)}
 .hic svg{width:1.4rem;height:1.4rem}
@@ -276,7 +280,7 @@ ol.rules li{margin:.2rem 0}
     <div class="home">
       <div class="hhead">
         <div class="brand"><img class="wm" src="wordmark.webp" width="132" height="43" alt="Siberia"></div>
-        <button class="hic" id="hBell" type="button" aria-label="Поддержка"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 0 0-12 0c0 6.5-2.5 8-2.5 8h17S18 15 18 8.5z"/><path d="M10.2 20a2 2 0 0 0 3.6 0"/></g></svg></button>
+        <button class="hic" id="hBell" type="button" aria-label="Уведомления"><svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 0 0-12 0c0 6.5-2.5 8-2.5 8h17S18 15 18 8.5z"/><path d="M10.2 20a2 2 0 0 0 3.6 0"/></g></svg></button>
         <button class="hic" id="hGear" type="button" aria-label="Настройки"><svg><use href="#i-gear"/></svg></button>
       </div>
       <button class="best" id="bestCard" type="button"></button>
@@ -402,6 +406,7 @@ function syncState(){
 
 /* ───────── главная ───────── */
 function renderHome(){
+  try{ applySnow(); }catch(e){}
   var s=S.state, t=$('stTitle'); t.className='st '+(s==='on'?'on':s==='error'?'error':'');
   t.textContent=s==='on'?'Подключено':s==='connecting'?(S.switching?'Переключаю узел…':'Подключение…'):s==='error'?'Ошибка подключения':'Отключено';
   tickTimer();
@@ -582,22 +587,30 @@ function doPing(){
 var SNOW_KEY='sc_ice_snow';
 function snowOn(){ try{ return localStorage.getItem(SNOW_KEY)!=='0'; }catch(e){ return true; } }
 function applySnow(){
-  var on=snowOn(), el=document.getElementById('iceSnow');
-  if(!on){ if(el) el.remove(); return; }
-  if(el) return;
+  var el=document.getElementById('iceSnow'), st=S.state||'off';
+  var show=snowOn() && (st==='on'||st==='connecting');
+  if(!show){ if(el) el.remove(); S._snow=st; return; }
+  if(el && S._snow===st) return;
+  if(el) el.remove();
+  S._snow=st;
+  var conn=st==='connecting';
   el=document.createElement('div'); el.id='iceSnow'; el.setAttribute('aria-hidden','true');
-  el.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden;opacity:.55';
-  var st=document.createElement('style');
-  st.textContent='@keyframes iceFall{from{transform:translateY(-10vh) rotate(0deg)}to{transform:translateY(110vh) rotate(180deg)}}'+
-   '.icef{position:absolute;top:-6vh;color:#CDEBFF;opacity:.5;animation:iceFall linear infinite}';
-  document.head.appendChild(st);
+  el.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden;opacity:'+(conn?'.8':'.55');
+  if(!document.getElementById('iceSnowCss')){
+    var st2=document.createElement('style'); st2.id='iceSnowCss';
+    st2.textContent='@keyframes iceFall{from{transform:translateY(-10vh) rotate(0deg)}to{transform:translateY(110vh) rotate(180deg)}}'+
+     '.icef{position:absolute;top:-6vh;color:#CDEBFF;opacity:.5;animation:iceFall linear infinite}'+
+     '@keyframes iceDrift{0%{transform:translateY(-6vh) rotate(0)}100%{transform:translateY(106vh) rotate(160deg)}}'+
+     '.icef.run{animation-name:iceFall}.icef.freeze{animation:none;opacity:.35}';
+    document.head.appendChild(st2);
+  }
   var seed=11, rnd=function(){ return (seed=(seed*9301+49297)%233280)/233280; };
   for(var i=0;i<22;i++){
-    var d=document.createElement('span'); d.className='icef';
+    var d=document.createElement('span'); d.className='icef '+(conn?'run':'freeze');
     d.textContent='❄'; d.style.left=(rnd()*100).toFixed(1)+'%';
+    d.style.top=conn?'':(4+rnd()*92).toFixed(1)+'%';
     d.style.fontSize=(9+rnd()*13).toFixed(0)+'px';
-    d.style.animationDuration=(11+rnd()*13).toFixed(1)+'s';
-    d.style.animationDelay=(-rnd()*18).toFixed(1)+'s';
+    if(conn){ d.style.animationDuration=(3+rnd()*0.9).toFixed(2)+'s'; d.style.animationDelay=(rnd()*0.6).toFixed(2)+'s'; }
     el.appendChild(d);
   }
   document.body.appendChild(el);
@@ -966,6 +979,19 @@ function chatSend(btn){
 /* ───────── шторки ───────── */
 function openSheet(html){ $('sheet').innerHTML=html; $('sheet').classList.add('on'); $('shade').classList.add('on'); }
 function closeSheet(){ $('sheet').classList.remove('on'); $('shade').classList.remove('on'); appsState=null; }
+function openNotifs(){
+  var me=S.me||{}, items=[];
+  if(me.status==='active'){
+    var dl=me.days_left|0;
+    if(dl<=3) items.push(['⏳','Подписка заканчивается','Осталось '+dl+' '+plural(dl,'день','дня','дней')+' — продлите, чтобы не потерять доступ.']);
+    else items.push(['✓','Подписка активна','Доступ до '+esc(String(me.until||'—').split(' ')[0])+' · осталось '+dl+' '+plural(dl,'день','дня','дней')+'.']);
+  } else if(me.status==='expired') items.push(['⚠️','Подписка закончилась','Выберите тариф, чтобы вернуть доступ к серверам.']);
+  else if(me.status==='blocked') items.push(['⚠️','Доступ приостановлен','Откройте «Поддержку» в настройках — поможем разобраться.']);
+  else items.push(['❄','Пока уведомлений нет','Здесь появятся напоминания об окончании подписки.']);
+  openSheet('<h3>Уведомления</h3>'+items.map(function(it){
+    return '<div class="ntf"><i>'+it[0]+'</i><div><b>'+esc(it[1])+'</b><span>'+esc(it[2])+'</span></div></div>';
+  }).join('')+'<div class="acts"><button class="btn" type="button" data-a="close">Понятно</button></div>');
+}
 function openLogout(){
   openSheet('<h3>Выйти из аккаунта?</h3><p>VPN отключится, ключ и список серверов удалятся с этого телефона. Войти снова можно по ключу или коду.</p><div class="acts"><button class="btn ghost" type="button" data-a="close">Отмена</button><button class="btn" type="button" data-a="logoutGo" style="background:#FF9C9C">Выйти</button></div>');
 }
@@ -1071,7 +1097,7 @@ document.addEventListener('input',function(e){ if(e.target.id==='appq'&&appsStat
 $('shade').addEventListener('click',closeSheet);
 $('cta').addEventListener('click',onPower);
 
-var hb=$('hBell'); if(hb) hb.addEventListener('click',function(){ go('settings'); S.sub='support'; renderSettings(); });
+var hb=$('hBell'); if(hb) hb.addEventListener('click',function(){ openNotifs(); });
 var hg=$('hGear'); if(hg) hg.addEventListener('click',function(){ go('settings'); });
 $('nyChip').addEventListener('click',function(){ go('settings'); openAdvent(); });
 $('tgauge').addEventListener('click',function(){ go('settings'); S.sub='acct'; renderSettings(); loadAcc(); });
