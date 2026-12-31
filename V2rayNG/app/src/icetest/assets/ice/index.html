@@ -231,12 +231,12 @@ ol.rules li{margin:.2rem 0}
 .best .fl,.best .ico24{width:2.35rem;height:2.35rem;border-radius:50%;flex:none;object-fit:cover}
 .best .fl{background:var(--panel2)}
 .best .chev{color:var(--mut)}
-.stat{padding:.1rem 0 .05rem}
+.stat{flex:0 0 auto;padding:.1rem 0 .05rem}
 .tm{font-size:clamp(2.1rem,13vw,3.3rem);font-weight:800;color:var(--tx);letter-spacing:.01em;margin-top:.1rem;line-height:1.05}
 .st{font-size:min(1.35rem,6vw);font-weight:700;color:var(--mut)}
 .st.on{color:var(--ice)}
 .cap{display:none}
-.quick{display:flex;flex-direction:column;align-items:center;gap:.45rem;margin:.85rem 0 .15rem}
+.quick{display:flex;flex-direction:column;align-items:center;gap:.45rem;margin:auto 0 .15rem;padding-top:.8rem}
 .quick:empty{display:none}
 .quick .qt{display:flex;align-items:center;gap:.35rem;font-weight:750;font-size:.98rem;color:var(--tx)}
 .quick .ql{display:flex;align-items:center;justify-content:center;gap:1.05rem;min-height:3.9rem}
@@ -249,6 +249,14 @@ ol.rules li{margin:.2rem 0}
 .shead{display:flex;align-items:center;gap:.6rem;margin:.2rem 0 .3rem}
 .shead h1{margin:0;font-size:1.35rem}
 @media (max-height:640px){.stage{--sh:min(56vw,29vh)!important;--sh:min(56vw,29dvh)!important}}
+.nav{display:none!important}
+.app{padding-bottom:1.4rem}
+.stage{-webkit-mask-image:radial-gradient(ellipse 58% 56% at 50% 52%,#000 52%,transparent 88%);mask-image:radial-gradient(ellipse 58% 56% at 50% 52%,#000 52%,transparent 88%)}
+.pbtn{border:1px solid rgba(143,219,255,.22);background:radial-gradient(circle at 38% 30%,#2b3640 0%,#1a222b 58%,#10161d 100%);box-shadow:inset 0 2px 1px rgba(255,255,255,.10),inset 0 -10px 20px rgba(0,0,0,.55),0 0 0 10px rgba(143,219,255,.035),0 10px 26px rgba(0,0,0,.5)}
+.pbtn:active{background:radial-gradient(circle at 38% 30%,#33414d 0%,#1e2832 58%,#121920 100%)}
+.stage[data-s=on] .pbtn{border-color:rgba(143,219,255,.55);box-shadow:inset 0 2px 1px rgba(255,255,255,.12),inset 0 -10px 20px rgba(0,0,0,.45),0 0 0 10px rgba(143,219,255,.08),0 0 34px rgba(79,195,247,.45)}
+.back{width:2.2rem;height:2.2rem;display:grid;place-items:center;border-radius:12px;color:var(--tx);font-size:1.6rem;line-height:1;flex:none}
+.back:active{background:var(--panel2)}
 </style>
 </head>
 <body>
@@ -288,18 +296,12 @@ ol.rules li{margin:.2rem 0}
       <div id="notice"></div>
       <button class="tg" id="tgauge" type="button" hidden></button>
       <button class="nychip" id="nyChip" type="button" hidden>🎄 <span id="nyChipT">Окошко адвент-календаря ждёт</span></button>
-      <button class="srv" id="srvRow" type="button"></button>
     </div>
   </section>
   <section class="screen" id="s-servers" aria-label="Серверы"></section>
   <section class="screen" id="s-settings" aria-label="Настройки"></section>
 </div>
 
-<nav class="nav" id="nav" aria-label="Разделы"><div>
-  <button type="button" data-t="home" class="on"><svg><use href="#i-home"/></svg><span>Главная</span></button>
-  <button type="button" data-t="servers"><svg><use href="#i-globe"/></svg><span>Серверы</span></button>
-  <button type="button" data-t="settings"><svg><use href="#i-gear"/></svg><span>Настройки</span></button>
-</div></nav>
 
 <div class="shade" id="shade"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
@@ -457,8 +459,8 @@ function renderHome(){
     h=flagImg(n.cc)+'<div class="t"><b>'+esc(n.country+(n.title?' · '+n.title:''))+'</b><span>Ручной выбор</span></div>'+bars(n.ping);
     label=n.country+' '+n.title;
   }
-  sr.innerHTML=h+'<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>';
-  sr.setAttribute('aria-label','Выбор сервера. '+label);
+  if(sr) sr.innerHTML=h+'<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>';
+  if(sr) sr.setAttribute('aria-label','Выбор сервера. '+label);
   var a=S.acct, nh='';
   if(S.subLoad==='loading' && !S.nodes.length){
     nh='<div class="notice"><b>Загружаю подписку и список серверов…</b>Ключ принят. Это займёт несколько секунд — оставайтесь на экране, вводить ничего не нужно.</div>';
@@ -526,7 +528,7 @@ function countryRow(g){
 }
 function renderServers(){
   var el=$('s-servers'), h='';
-  h+='<div class="head"><h1>Серверы</h1>'+(S.pingBusy?'<span class="pinging">Замеряю скорость…</span>':'')+'</div>';
+  h+='<div class="subhead"><button type="button" class="back" data-r="back" aria-label="Назад">‹</button><h1>Серверы</h1>'+(S.pingBusy?'<span class="pinging">Замеряю скорость…</span>':'')+'</div>';
   if(!S.nodes.length){
     h+='<div class="card" style="padding:1rem var(--gut)"><b>Список серверов пуст</b><p class="sub" style="margin:.4rem 0 .8rem">Серверы появятся после получения ключа. Если ключ уже есть — обновите подписку.</p><div class="acts"><button class="btn small" type="button" data-a="redeem">Ввести ключ или код</button><button class="btn small ghost" type="button" data-a="refreshSub">Обновить подписку</button></div></div>';
     el.innerHTML=h; return;
@@ -683,7 +685,7 @@ function renderSettings(){ navTrack();
      +'<div class="ver">'+(b.ice?'Тестовая сборка · ':'')+'версия '+esc(b.version||nat('version')||'—')+(b.code?' ('+esc(b.code)+')':'')+(b.sha?' · коммит '+esc(b.sha):'')+(b.pkg?'<br>'+esc(b.pkg):'')+'</div>';
   } else {
     var smart=i.mode==='smart'&&i.rules!==false, bk=(nat('subUrl')||''), bkv=bk?(bk.length>26?bk.slice(0,23)+'…':bk):'Ключ не задан';
-    h='<div class="shead"><h1>Настройки</h1></div>'
+    h='<div class="shead"><button type="button" class="back" data-r="back" aria-label="Назад">‹</button><h1>Настройки</h1></div>'
      +'<div class="grp">Управление аккаунтом</div>'
      +'<div class="card"><button type="button" class="set" data-r="sub"><span class="ico24"><svg><use href="#i-bolt"/></svg></span><div class="t"><b>'+esc(bkv)+'</b><span>'+esc(st)+'</span></div>'+CH+'</button>'
      +'<div class="splitrow"><button type="button" class="set" data-r="smart"><div class="t"><b>Умное разделение трафика</b><span><em class="state'+(smart?' on':'')+'">'+splitState(i)+'</em>'+(i.appsOn&&i.count?' · исключений: '+i.count:'')+'</span></div></button>'
@@ -751,7 +753,7 @@ function setSplit(mode){
 }
 function onRow(k){
   switch(k){
-    case 'back': navBack(); break;
+    case 'back': if(S.tab==='servers'||S.tab==='settings'){ go('home'); } else { navBack(); } break;
     case 'smart': S.sub='smart'; renderSettings(); window.scrollTo(0,0); break;
     case 'sub': S.sub='sub'; renderSettings(); window.scrollTo(0,0); if(S.tgLinked===undefined) loadAcc(); break;
     case 'supportPage': S.sub='support'; renderSettings(); window.scrollTo(0,0); break;
@@ -1067,7 +1069,7 @@ document.addEventListener('click',function(e){
 document.addEventListener('input',function(e){ if(e.target.id==='appq'&&appsState){ appsState.q=e.target.value; renderApps(); } });
 $('shade').addEventListener('click',closeSheet);
 $('cta').addEventListener('click',onPower);
-$('srvRow').addEventListener('click',function(){ go('servers'); });
+
 var hb=$('hBell'); if(hb) hb.addEventListener('click',function(){ go('settings'); S.sub='support'; renderSettings(); });
 var hg=$('hGear'); if(hg) hg.addEventListener('click',function(){ go('settings'); });
 $('nyChip').addEventListener('click',function(){ go('settings'); openAdvent(); });
@@ -1105,9 +1107,9 @@ setInterval(function(){
 },1000);
 
 /* высота нижней навигации — для отступа содержимого (нужна при крупном шрифте) */
-function navH(){ document.documentElement.style.setProperty('--navh',$('nav').offsetHeight+'px'); }
+function navH(){ var n=$('nav'); document.documentElement.style.setProperty('--navh',(n?n.offsetHeight:0)+'px'); }
 window.addEventListener('resize',navH);
-if(window.ResizeObserver) new ResizeObserver(navH).observe($('nav'));
+if(window.ResizeObserver){ var _n=$('nav'); if(_n) new ResizeObserver(navH).observe(_n); }
 
 window.__ice={level:level,bars:bars,S:S};   // для проверок на стенде
 
