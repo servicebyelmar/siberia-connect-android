@@ -1726,7 +1726,7 @@ class ScActivity : ComponentActivity() {
 
         /** Compact-слой (как в Windows): платформа, проверка обновлений, вход по коду/ключу. */
         @JavascriptInterface
-        fun platform(): String = "android"
+        fun platform(): String { if (!bridgeOk()) return ""; return "android" }
 
         @JavascriptInterface
         fun updateVersion(): String { if (!bridgeOk()) return ""; return updVm.state.value.version }
