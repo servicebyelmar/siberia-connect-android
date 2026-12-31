@@ -29,7 +29,7 @@ android {
         manifestPlaceholders["scNetConfig"] = if (scE2eNet) "@xml/network_security_config_e2e" else "@xml/network_security_config"
         buildConfigField("boolean", "E2E_NET", scE2eNet.toString())
         buildConfigField("boolean", "E2E_HOOKS", ((project.findProperty("scE2eHooks") as String?)?.takeIf { it.isNotBlank() } ?: "false").toBoolean().toString())
-        buildConfigField("boolean", "ICE_UI", "false")
+        buildConfigField("boolean", "ICE_UI", "true")
         buildConfigField("boolean", "ICE_TEST", "false")
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
 
@@ -83,7 +83,7 @@ android {
         create("mobile") {
             dimension = "form"
             // Compact-оболочка как в Windows (compact-ui.js) поверх страницы кабинета /app/; встроенный ice-интерфейс остаётся у тестовой сборки
-            buildConfigField("boolean", "ICE_UI", "false")
+            buildConfigField("boolean", "ICE_UI", "true")
         }
         create("tv") {
             dimension = "form"
