@@ -40,6 +40,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             set +e
+            adb shell settings put global hide_error_dialogs 1
+            adb shell settings put secure show_ime_with_hard_keyboard 0
             adb install -r mobile.apk
             adb shell pm grant com.siberiaconnect.vpn android.permission.POST_NOTIFICATIONS
             adb shell settings put system accelerometer_rotation 0
@@ -65,8 +67,10 @@ jobs:
             adb exec-out screencap -p > out/tv-1.png
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 2
             adb shell input keyevent KEYCODE_DPAD_CENTER
-            sleep 6
+            sleep 8
             adb exec-out screencap -p > out/tv-2.png
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
