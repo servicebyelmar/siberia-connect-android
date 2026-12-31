@@ -1298,6 +1298,7 @@ class ScActivity : ComponentActivity() {
                     else -> R.string.sc_upd_err_network
                 }
             ))
+            UpdatePhase.Available -> updEmit("available")
             UpdatePhase.Checking, UpdatePhase.Hidden -> Unit
         }
     }
@@ -1836,7 +1837,7 @@ class ScActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun installUpdate() { if (!bridgeOk()) return; if (!iceTest) runOnUiThread { updVm.manual() } }
+        fun installUpdate() { if (!bridgeOk()) return; if (!iceTest) runOnUiThread { if (updVm.state.value.phase == UpdatePhase.Available) updVm.accept() else updVm.manual() } }
 
         @JavascriptInterface
         fun advanced() {

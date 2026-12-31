@@ -359,6 +359,77 @@
     return v.replace(/[^0-9A-Za-z._-]/g, '');
   }
 
+
+  /* ───── блокирующее окно обновления при активном VPN (стиль Arctic) ───── */
+  var updOv = null, updSig = '';
+  function updIsOn() {
+    var c = document.getElementById('wcenter');
+    return !!c && c.classList.contains('wst-on');
+  }
+  function updLock(on) {
+    document.documentElement.classList.toggle('sc-upd-lock', on);
+    var kids = document.body.children;
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      if (el === updOv) continue;
+      try { if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert'); } catch (e) {}
+    }
+  }
+  function updModal() {
+    var v = updVer();
+    var busy = upd.stage === 'download' || upd.stage === 'install' || upd.stage === 'ready';
+    var avail = (upd.stage === 'available' || busy) && !!v && !document.documentElement.classList.contains('nonav');
+    var show = avail && updIsOn();
+    if (!updOv) {
+      if (!show) return;
+      updOv = document.createElement('div');
+      updOv.id = 'sc-upd-ov';
+      updOv.className = 'sc-upd-ov';
+      updOv.setAttribute('role', 'dialog');
+      updOv.setAttribute('aria-modal', 'true');
+      updOv.setAttribute('aria-label', 'Обновление');
+      document.body.appendChild(updOv);
+    }
+    if (!show) {
+      if (updOv.classList.contains('on')) {
+        updOv.classList.remove('on');
+        updLock(false);
+        updSig = '';
+      }
+      return;
+    }
+    var cur = '';
+    try { cur = String(window.SCNative.version ? window.SCNative.version() : ''); } catch (e) {}
+    var stage = upd.stage, pct = upd.pct | 0;
+    var sig = [v, cur, stage, pct].join('|');
+    if (sig !== updSig) {
+      updSig = sig;
+      var btn;
+      if (stage === 'download' || stage === 'install') {
+        var label = stage === 'install' ? 'Устанавливаю…' : ('Обновляю… ' + pct + '%');
+        btn = '<button type="button" class="sc-upd-btn" id="sc-upd-go" disabled>' + label + '</button>';
+      } else {
+        btn = '<button type="button" class="sc-upd-btn" id="sc-upd-go">' + (stage === 'ready' ? 'Перезапустить' : 'Обновить') + '</button>';
+      }
+      var bar = stage === 'download' ? '<div class="sc-upd-bar"><i style="width:' + Math.max(0, Math.min(100, pct)) + '%"></i></div>' : '';
+      updOv.innerHTML =
+        '<div class="sc-upd-card">' +
+          '<div class="sc-upd-h">Обновление</div>' +
+          '<div class="sc-upd-sub">Доступно обновление</div>' +
+          '<div class="sc-upd-ver">' + esc(v) + '</div>' +
+          (cur && cur !== v ? '<div class="sc-upd-from">' + esc(cur) + ' &rarr; ' + esc(v) + '</div>' : '') +
+          '<p class="sc-upd-txt">Вам нужно обновиться до последней версии для корректной работы клиента в условиях блокировок.</p>' +
+          bar + btn +
+        '</div>';
+      var b = document.getElementById('sc-upd-go');
+      if (b) b.addEventListener('click', function () { window.scUpdGo2(); });
+    }
+    if (!updOv.classList.contains('on')) {
+      updOv.classList.add('on');
+      updLock(true);
+    }
+  }
+
   function updBar() {
     var el = $('sc-upd');
     if (!el) return;
@@ -372,6 +443,7 @@
     if (el.getAttribute('data-h') !== html) { el.setAttribute('data-h', html); el.innerHTML = html; }
     el.classList.toggle('on', show);
     document.documentElement.classList.toggle('scu', show);
+    updModal();
   }
 
   function onUpd(ev) {
@@ -1310,6 +1382,21 @@
       ].join('\n');
       (document.head || document.documentElement).appendChild(dst);
       document.documentElement.classList.add('scc');
+      (function(){var ust=document.createElement('style');ust.id='scc-upd-css';ust.textContent=[
+        'html.sc-upd-lock,html.sc-upd-lock body{overflow:hidden!important}',
+        '.sc-upd-ov{position:fixed;left:0;right:0;top:0;bottom:0;z-index:99999;display:flex;align-items:flex-end;justify-content:center;padding:12px;background:rgba(4,9,16,.64);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .18s ease}',
+        '.sc-upd-ov.on{opacity:1;pointer-events:auto}',
+        '.sc-upd-card{width:100%;max-width:460px;padding:18px 18px 16px;border:1px solid rgba(125,211,252,.24);border-radius:22px;background:linear-gradient(180deg,#101C2A,#0A131E);box-shadow:0 -12px 46px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.04);color:#EAF4FC;text-align:center;font-family:inherit}',
+        '.sc-upd-h{text-align:left;margin:0 0 10px;font-size:18px;font-weight:800;letter-spacing:-.01em;color:#FFFFFF}',
+        '.sc-upd-sub{color:#9DB4C8;font-size:13px;font-weight:600}',
+        '.sc-upd-ver{margin:4px 0 2px;font-size:42px;line-height:1.05;font-weight:850;letter-spacing:-.02em;color:#FFFFFF}',
+        '.sc-upd-from{margin:0 0 10px;color:#8AA3B8;font-size:13px;font-weight:600}',
+        '.sc-upd-txt{margin:8px auto 16px;max-width:340px;color:#B5C8D9;font-size:13px;line-height:1.5;font-weight:500}',
+        '.sc-upd-bar{height:6px;margin:0 0 12px;border-radius:999px;background:rgba(125,211,252,.14);overflow:hidden}',
+        '.sc-upd-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#38BDF8,#7DD3FC)}',
+        '.sc-upd-btn{display:block;width:100%;height:52px;border:0;border-radius:14px;font:inherit;font-size:15px;font-weight:800;letter-spacing:.01em;color:#062138;background:linear-gradient(135deg,#7DD3FC,#38BDF8);box-shadow:0 8px 22px rgba(56,189,248,.28);cursor:pointer}',
+        '.sc-upd-btn:disabled{opacity:.72;cursor:default}'
+      ].join('\n');(document.head||document.documentElement).appendChild(ust);})();
       buildChrome();
       if (typeof go === 'function') {
         var _go = go;

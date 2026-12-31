@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /** Required (1.7.2) — обновление обязательное, а установщик закрыли без установки: ждём «Установить» или «Скачать в браузере». */
-enum class UpdatePhase { Hidden, Checking, Downloading, NeedPermission, InstallerOpen, Required, Failed }
+enum class UpdatePhase { Hidden, Checking, Available, Downloading, NeedPermission, InstallerOpen, Required, Failed }
 
 enum class UpdateError { Network, Corrupt, Rejected, InstallerMissing }
 
@@ -75,9 +75,10 @@ class ScUpdateViewModel internal constructor(
     private val backend: ScUpdateBackend,
     private val io: CoroutineDispatcher,
     private val clock: () -> Long,
+    private val offerFirst: Boolean = false,
 ) : AndroidViewModel(app) {
 
-    constructor(app: Application) : this(app, RealBackend(app), Dispatchers.IO, System::currentTimeMillis)
+    constructor(app: Application) : this(app, RealBackend(app), Dispatchers.IO, System::currentTimeMillis, true)
 
     private val _state = MutableStateFlow(ScUpdateUiState())
     val state: StateFlow<ScUpdateUiState> = _state.asStateFlow()
@@ -112,6 +113,13 @@ class ScUpdateViewModel internal constructor(
     /** Нажали «Проверить обновление» в кабинете: показываем и ту версию, от которой отказывались. */
     fun manual() = run(showChecking = false, budgetMs = BACKGROUND_BUDGET_MS, manual = true)
 
+    /** Нажали «Обновить» в блокирующем окне: начинаем загрузку и установку. */
+    fun accept() {
+        if (_state.value.phase != UpdatePhase.Available) return
+        hide()
+        run(showChecking = false, budgetMs = BACKGROUND_BUDGET_MS, manual = true)
+    }
+
     private fun run(showChecking: Boolean, budgetMs: Long, manual: Boolean) {
         if (job?.isActive == true || _state.value.phase != UpdatePhase.Hidden) return
         lastTryAt = clock()
@@ -129,6 +137,10 @@ class ScUpdateViewModel internal constructor(
             if (!manual && !forced && meta.versionCode == declinedCode) { hide(); return@launch }
             currentCode = meta.versionCode
             currentForced = forced
+            if (offerFirst && !manual && !forced) {
+                _state.value = ScUpdateUiState(UpdatePhase.Available, version = meta.version, notes = meta.notes, forced = forced)
+                return@launch
+            }
             _state.value = ScUpdateUiState(UpdatePhase.Downloading, version = meta.version, notes = meta.notes, forced = forced)
             when (val r = backend.download(meta, { p -> _state.update { it.copy(progress = p) } }, { !isActive })) {
                 is ScUpdater.Download.Cancelled -> hide()

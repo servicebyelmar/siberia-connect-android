@@ -38,7 +38,7 @@ fun ScUpdateOverlay(
     onBrowser: () -> Unit = {},
     onReport: () -> Unit = {},
 ) {
-    if (state.phase == UpdatePhase.Hidden) return
+    if (state.phase == UpdatePhase.Hidden || state.phase == UpdatePhase.Available) return
     Box(
         Modifier
             .fillMaxSize()
