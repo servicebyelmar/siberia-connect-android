@@ -93,6 +93,7 @@ class ScActivity : ComponentActivity() {
         const val PRIMARY_HOME = "https://$PRIMARY_HOST/app/?native=1"
         const val FALLBACK_HOME = "https://$FALLBACK_HOST/app/?native=1"
         const val SUB_NAME = "Siberia Connect"
+        private const val EXTRA_CLEAN_START = "sc_clean_start"
 
         /** apk_v5: российские приложения, которые по умолчанию идут мимо VPN */
         val RU_DIRECT = setOf(
@@ -178,6 +179,10 @@ class ScActivity : ComponentActivity() {
     }
 
     private lateinit var web: WebView
+    private lateinit var skeleton: android.view.View
+    private var webRevealed = false
+    private var cleanStart = false
+    @Volatile private var rendererCrashed = false
     private val wolfAssets by lazy { ScWolfAssets(this) }
     private val iceAssets by lazy { ScIceAssets(this) }
 
@@ -383,6 +388,8 @@ class ScActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cleanStart = intent?.getBooleanExtra(EXTRA_CLEAN_START, false) == true
+        if (cleanStart) intent?.removeExtra(EXTRA_CLEAN_START)
         @Suppress("DEPRECATION")
         run {
             // единый графитовый фон Wolf Standard (Windows / Mini App): бары сливаются с интерфейсом
@@ -394,22 +401,28 @@ class ScActivity : ComponentActivity() {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
         }
+        window.decorView.setBackgroundColor(BRAND_BG)
         web = WebView(this)
         if (iceTest) WebView.setWebContentsDebuggingEnabled(true)   // тестовая сборка: страницу можно разобрать через chrome://inspect
         web.setBackgroundColor(BRAND_BG)
+        web.alpha = 0f   // старт: показываем skeleton, пока не готов первый кадр compact-экрана
         // Android 15+ (targetSdk 35+) принудительно рисует окно под системными барами, а цвета баров игнорирует.
         // Единое поведение на всех версиях: edge-to-edge + отступы под статус-бар, вырез, панель навигации и клавиатуру.
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         val frame = android.widget.FrameLayout(this).apply { setBackgroundColor(BRAND_BG) }
         frame.addView(web, android.widget.FrameLayout.LayoutParams(-1, -1))
+        skeleton = buildStartupSkeleton()
+        frame.addView(skeleton, android.widget.FrameLayout.LayoutParams(-1, -1))
+        // safe-area применяет только Activity (один раз): WebView не получает padding баров,
+        // CSS больше не добавляет env(safe-area-inset-*) — двойного отступа нет.
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
-            val i = insets.getInsets(
+            val bars = insets.getInsets(
                 androidx.core.view.WindowInsetsCompat.Type.systemBars() or
-                    androidx.core.view.WindowInsetsCompat.Type.displayCutout() or
-                    androidx.core.view.WindowInsetsCompat.Type.ime()
+                    androidx.core.view.WindowInsetsCompat.Type.displayCutout()
             )
-            v.setPadding(i.left, i.top, i.right, i.bottom)
-            androidx.core.view.WindowInsetsCompat.CONSUMED
+            val ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime))
+            insets
         }
         // 1.5.0: заставка обновления поверх главного экрана (пока идёт проверка, загрузка или установка)
         frame.addView(
@@ -432,6 +445,8 @@ class ScActivity : ComponentActivity() {
             android.widget.FrameLayout.LayoutParams(-1, -1),
         )
         setContentView(frame)
+        // страховка: если страница не прислала uiReady (сеть/старый сервер), показать WebView через 4,5 с
+        homeHandler.postDelayed({ runOnUiThread { revealWeb() } }, 4_500)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { updVm.effects.collect { updHandle(it) } }
@@ -490,7 +505,21 @@ class ScActivity : ComponentActivity() {
 
              override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
                  pageTrusted = false
-                 runOnUiThread { runCatching { loadHome(startUrl()) } }   // native_v170: после сбоя — свой интерфейс, не кабинет
+                 // native_v172: старый WebView после гибели renderer-а не переиспользуем (loadHome в нём не гарантирован).
+                 // Делаем чистый recreate Activity: новый WebView, skeleton до первого кадра, без белого/чужого кадра.
+                 rendererCrashed = true
+                 runOnUiThread {
+                     webRevealed = false
+                     if (::web.isInitialized) { web.alpha = 0f; web.setBackgroundColor(BRAND_BG) }
+                     if (::skeleton.isInitialized) { skeleton.visibility = android.view.View.VISIBLE; skeleton.alpha = 1f }
+                     runCatching {
+                         intent?.putExtra(EXTRA_CLEAN_START, true)
+                         recreate()
+                     }.onFailure {
+                         // крайний случай: если recreate недоступен — хотя бы не оставляем белый экран
+                         homeHandler.postDelayed({ runCatching { loadHome(startUrl()) } }, 150)
+                     }
+                 }
                  return true
              }
 
@@ -502,6 +531,10 @@ class ScActivity : ComponentActivity() {
                     homeHandler.removeCallbacksAndMessages(null)
                     if (iceMode) onCabinetOpened(view)
                     injectCompact(view)   // адаптивный Compact-слой из APK (масштаб/отступы под экран)
+                    signalReadyAfterFrame(view)
+                } else if (!webRevealed) {
+                    // не наш кабинет (например, страница ошибки) — не держим skeleton вечно
+                    homeHandler.postDelayed({ runOnUiThread { revealWeb() } }, 350)
                 }
                 if (uri?.authority in allowedAuthorities) {
                     val did = JSONObject.quote(devId())
@@ -530,7 +563,7 @@ class ScActivity : ComponentActivity() {
                 }
             }
         })
-        if (savedInstanceState != null && !iceMode) web.restoreState(savedInstanceState)
+        if (savedInstanceState != null && !iceMode && !cleanStart) web.restoreState(savedInstanceState)
         else if (account.needsAutoRegister(hasSubNow()) && dlCode(intent) == null) {
             // 1.1.0: первый запуск без ключа — аккаунт и пробный день создаются сами, кабинет откроется уже с входом
             val start = dlUrl(intent) ?: startUrl()
@@ -541,6 +574,7 @@ class ScActivity : ComponentActivity() {
                 runOnUiThread { loadHome(start) }
             }
         } else loadHome(dlUrl(intent) ?: startUrl())
+        cleanStart = false   // флаг нужен только для выбора старта после recreate()
         // ключ мог пропасть из списка при сбое хранилища — возвращаем сохранённый (сеть тут ни при чём)
         lifecycleScope.launch(Dispatchers.IO) { runCatching { restoreKeyIfMissing() } }
         if (!hasSubNow() && secure.getString(PENDING_SUB, "").orEmpty().isNotEmpty()) { subLoad = "error"; subLoadErr = "Список серверов не загружен" }
@@ -573,7 +607,8 @@ class ScActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        web.saveState(outState)
+        // после гибели renderer-а состояние старого WebView не сохраняем
+        if (!rendererCrashed) web.saveState(outState)
     }
 
     override fun onResume() {
@@ -613,6 +648,80 @@ class ScActivity : ComponentActivity() {
      * Compact-слой: адаптив интерфейса под размер экрана (масштаб вёрстки, отступы, фон #090E17).
      * CSS и расчёт масштаба лежат в APK (assets/compact/) — сервер на них не влияет, обновление приходит с клиентом.
      */
+    /** native_v171: скрыть skeleton только после первого кадра compact-экрана (двойной requestAnimationFrame). */
+    private fun signalReadyAfterFrame(view: WebView) {
+        view.evaluateJavascript(
+            "(function(){function go(){try{if(window.SCNative&&window.SCNative.uiReady)window.SCNative.uiReady()}catch(e){}}" +
+                "requestAnimationFrame(function(){requestAnimationFrame(go)})})()", null
+        )
+        // fallback, если кадр не отрисовался (WebView завис): не оставляем пустой экран
+        homeHandler.postDelayed({ runOnUiThread { revealWeb() } }, 1_200)
+    }
+
+    /** native_v171: стартовый skeleton без картинок и анимаций — фон #0B0D10 и мягкие блоки-заглушки. */
+    private fun buildStartupSkeleton(): android.view.View {
+        val d = resources.displayMetrics.density
+        fun block(color: Int, radius: Float): android.view.View = android.view.View(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(color); cornerRadius = radius * d
+            }
+        }
+        val root = android.widget.FrameLayout(this).apply { setBackgroundColor(BRAND_BG) }
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding((18 * d).toInt(), (12 * d).toInt(), (18 * d).toInt(), (12 * d).toInt())
+        }
+        // шапка (60 dp)
+        val head = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        head.addView(block(0xFF13191F.toInt(), 6f), android.widget.LinearLayout.LayoutParams((112 * d).toInt(), (18 * d).toInt()))
+        head.addView(android.view.View(this), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
+        head.addView(block(0xFF13191F.toInt(), 14f), android.widget.LinearLayout.LayoutParams((92 * d).toInt(), (28 * d).toInt()))
+        col.addView(head, android.widget.LinearLayout.LayoutParams(-1, (60 * d).toInt()))
+        // крупная кнопка-волк (без картинки) и подписи
+        col.addView(block(0xFF13191F.toInt(), 100f), android.widget.LinearLayout.LayoutParams((176 * d).toInt(), (176 * d).toInt()).apply {
+            topMargin = (10 * d).toInt()
+        })
+        col.addView(block(0xFF13191F.toInt(), 6f), android.widget.LinearLayout.LayoutParams((120 * d).toInt(), (18 * d).toInt()).apply {
+            topMargin = (14 * d).toInt()
+        })
+        col.addView(block(0xFF10151A.toInt(), 5f), android.widget.LinearLayout.LayoutParams((170 * d).toInt(), (11 * d).toInt()).apply {
+            topMargin = (8 * d).toInt()
+        })
+        // компактная карточка сервера и нижние плашки
+        col.addView(block(0xFF13191F.toInt(), 14f), android.widget.LinearLayout.LayoutParams(-1, (54 * d).toInt()).apply {
+            topMargin = (18 * d).toInt()
+        })
+        val stats = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+        }
+        repeat(3) { idx ->
+            stats.addView(block(0xFF13191F.toInt(), 12f), android.widget.LinearLayout.LayoutParams(0, (52 * d).toInt(), 1f).apply {
+                if (idx > 0) marginStart = (8 * d).toInt()
+            })
+        }
+        col.addView(stats, android.widget.LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = (10 * d).toInt()
+        })
+        col.addView(block(0xFF1A2229.toInt(), 14f), android.widget.LinearLayout.LayoutParams(-1, (48 * d).toInt()).apply {
+            topMargin = (12 * d).toInt()
+        })
+        root.addView(col, android.widget.FrameLayout.LayoutParams(-1, -1))
+        return root
+    }
+
+    private fun revealWeb() {
+        if (webRevealed) return
+        if (!::web.isInitialized) return
+        webRevealed = true
+        web.animate().cancel()
+        web.alpha = 1f
+        if (::skeleton.isInitialized) skeleton.visibility = android.view.View.GONE
+    }
+
     private fun injectCompact(view: WebView) {
         if (!iceMode) {
             // Compact-оболочка как в Windows: своя вёрстка поверх страницы кабинета (/app/)
@@ -1737,6 +1846,10 @@ class ScActivity : ComponentActivity() {
         /** Compact-слой (как в Windows): платформа, проверка обновлений, вход по коду/ключу. */
         @JavascriptInterface
         fun platform(): String { if (!bridgeOk()) return ""; return "android" }
+
+        /** native_v171: первый кадр compact-экрана отрисован — убираем стартовый skeleton. */
+        @JavascriptInterface
+        fun uiReady() { if (!bridgeOk()) return; runOnUiThread { revealWeb() } }
 
         @JavascriptInterface
         fun updateVersion(): String { if (!bridgeOk()) return ""; return updVm.state.value.version }

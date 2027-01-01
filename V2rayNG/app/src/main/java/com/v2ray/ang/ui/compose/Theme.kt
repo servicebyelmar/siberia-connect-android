@@ -42,9 +42,9 @@ private val LightColor = lightColorScheme(
     onError = Color(0xFFFFFFFF), // White
     onErrorContainer = Color(0xFF410002), // Dark Red
     background = Color(0xFFFFFFFF), // White
-    onBackground = Color(0xFF1C1B1F), // Near Black
+    onBackground = Color(0xFF0B0D10), // Graphite
     surface = Color(0xFFFFFFFF), // White
-    onSurface = Color(0xFF1C1B1F), // Near Black
+    onSurface = Color(0xFF0B0D10), // Graphite
     surfaceVariant = Color(0xFFE8EDF0), // Cool gray
     onSurfaceVariant = Color(0xFF53636D), // Steel
     outline = Color(0xFF77858E), // Steel outline
@@ -87,7 +87,7 @@ private val DarkColor = darkColorScheme(
     outline = Color(0xFF53636D), // Steel outline
     outlineVariant = Color(0xFF29343B), // Subtle outline
     inverseSurface = Color(0xFFE6E1E5), // Light Gray
-    inverseOnSurface = Color(0xFF1C1B1F), // Near Black
+    inverseOnSurface = Color(0xFF0B0D10), // Graphite
     inversePrimary = Color(0xFF718A99), // Steel
     scrim = Color(0xFF000000), // Black
     surfaceTint = Color(0xFFD9E1E6), // Silver
@@ -198,7 +198,7 @@ fun AppTheme(
  * фон #0B0D10, карточки #13191F, акцент #D9E1E6. Системные динамические цвета по умолчанию отключены, чтобы брендовая палитра оставалась единой.
  */
 object SiberiaColors {
-    val Bg = Color(0xFF050C15)
+    val Bg = Color(0xFF0B0D10)
     val Card = Color(0xFF101F2B)
     val Border = Color(0xFF405969)
     val Accent = Color(0xFF62DBF7)

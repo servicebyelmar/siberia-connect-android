@@ -1,15 +1,15 @@
 /* Siberia Connect Compact — адаптивный слой Android-приложения (инжектится из APK на onPageFinished).
    Подбирает масштаб экрана под размер дисплея (zoom через --sc-z / --sc-z-fit), убирает сдвиги,
-   даёт запас под системные панели и фон #090E17 до отрисовки страницы. */
+   фон #0B0D10 до отрисовки страницы. Отступы под системные панели даёт Activity (один раз). */
 
 html.sc-cmp {
-  background: #090E17 !important;
+  background: #0B0D10 !important;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
 
 html.sc-cmp body {
-  background: #090E17;
+  background: #0B0D10;
   overscroll-behavior: none;
 }
 
@@ -24,18 +24,32 @@ html.sc-cmp #s-home.on {
   zoom: var(--sc-z-fit, 1);
 }
 
-/* Нижняя навигация остаётся читаемой и не заезжает на системные панели. */
+/* Нижняя навигация: без env(safe-area) — иначе вместе с padding Activity получается двойной отступ. */
 html.sc-cmp .nav {
-  bottom: max(0px, env(safe-area-inset-bottom, 0px)) !important;
-  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+  bottom: 8px !important;
+  padding-bottom: 8px !important;
 }
 
-/* Аккуратные отступы при вырезе/статус-баре, если WebView отдаёт safe-area. */
 html.sc-cmp .screen {
-  padding-left: env(safe-area-inset-left, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: 0;
+  padding-right: 0;
   box-sizing: border-box;
 }
+
+/* Главный экран компактнее: шапка 60 dp, карточка сервера низкая, кнопка видна сразу. */
+html.sc-cmp #s-home .nxh { min-height: 0 !important; height: auto !important; padding-top: 0 !important; }
+html.sc-cmp #s-home .nxtop { min-height: 60px; max-height: 64px; align-items: center; }
+html.sc-cmp #s-home .nxstage { flex: 0 0 auto !important; justify-content: flex-start !important; padding: 4px 0 2px !important; }
+html.sc-cmp #s-home .nxf { width: min(48vw, 190px) !important; margin: 2px auto 6px !important; }
+html.sc-cmp #s-home .nxs { font-size: 22px !important; }
+html.sc-cmp #s-home .nxsub { font-size: 12px !important; margin-top: 2px !important; }
+html.sc-cmp #s-home .nxstats { margin-top: 4px !important; gap: 6px !important; opacity: 1 !important; }
+html.sc-cmp #s-home .nxstats div { padding: 7px 8px !important; border-radius: 13px !important; }
+html.sc-cmp #s-home .nxsrv { min-height: 50px !important; margin-top: 6px !important; padding: 8px 12px !important; border-radius: 14px !important; }
+html.sc-cmp #s-home .nxflag { width: 32px !important; height: 32px !important; font-size: 18px !important; }
+html.sc-cmp #s-home .nxcta { margin-top: 10px !important; min-height: 48px; }
+html.sc-cmp #s-home .nxft { margin: 10px 0 2px !important; }
+html.sc-cmp .wrap { background: #0B0D10 !important; }
 
 /* Вся страница — приложение: не выделяем текст случайным долгим тапом, поля ввода оставляем. */
 html.sc-cmp body,

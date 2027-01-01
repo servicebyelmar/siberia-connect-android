@@ -6,7 +6,93 @@
   var PLAT = "";
   try { PLAT = (typeof window.SCNative.platform === "function") ? String(window.SCNative.platform() || "") : String((window.SCNative && window.SCNative.platform) || ""); } catch (e) {}
   var ANDROID = PLAT === "android";
-  if (ANDROID && window.SCNative) { try { var _ast = document.createElement("style"); _ast.id = "sc-android-css"; _ast.textContent = ".sc-x{display:none!important}.sc-top{cursor:default!important}"; (document.head || document.documentElement).appendChild(_ast); } catch (e) {} }
+  /* native_v171: на Android не запускаем Windows-обвязку (sc-frost-pattern, sc-top, sc-nav — чужой прямоугольный слой),
+     а даём свой компактный слой: фон #0B0D10, шапка 60 dp, низкая карточка сервера, кнопка в первом экране,
+     сохранение флага сервера при loading/смене VPN state/перерисовке и сигнал uiReady для скрытия skeleton. */
+  if (ANDROID && window.SCNative) {
+    try {
+      var ast = document.createElement("style");
+      ast.id = "sc-android-native-css";
+      ast.textContent = [
+        'html.native,html.native body{background:#0B0D10!important}',
+        'html.native .aurora,html.native .snow,html.native .nxstars,html.native .sc-frost-pattern,html.native .sc-top,html.native .sc-nav{display:none!important}',
+        'html.native .wrap{background:#0B0D10!important;margin:0!important;padding:0 10px 86px!important;max-width:none!important}',
+        'html.native #s-home{padding:0!important;margin:0!important;max-width:none!important}',
+        'html.native #s-home .nxhero,html.native #s-home .nxpic{display:none!important}',
+        'html.native #s-home .nxh{min-height:0!important;height:auto!important;padding-top:0!important}',
+        'html.native #s-home .nxtop{min-height:60px!important;max-height:64px!important;align-items:center!important}',
+        'html.native #s-home .nxbrand b{font-size:15px!important}',
+        'html.native #s-home .nxbrand .nxwm{width:108px!important}',
+        'html.native #s-home .nxstage{flex:0 0 auto!important;justify-content:flex-start!important;padding:4px 0 2px!important}',
+        'html.native #s-home .nxf{width:min(48vw,190px)!important;aspect-ratio:1;margin:2px auto 6px!important}',
+        'html.native #s-home .nxs{font-size:22px!important;line-height:1.15}',
+        'html.native #s-home .nxsub{font-size:12px!important;margin-top:2px!important}',
+        'html.native #s-home .nxstats{margin-top:4px!important;gap:6px!important;opacity:1!important}',
+        'html.native #s-home .nxstats div{padding:7px 8px!important;border-radius:13px!important}',
+        'html.native #s-home .nxstats small{font-size:9px!important}',
+        'html.native #s-home .nxstats b{font-size:12px!important;margin-top:2px!important}',
+        'html.native #s-home .nxsrv{min-height:50px!important;margin-top:6px!important;padding:8px 12px!important;border-radius:14px!important;gap:10px!important}',
+        'html.native #s-home .nxflag{width:32px!important;height:32px!important;font-size:18px!important}',
+        'html.native #s-home .nxcta{margin-top:10px!important;min-height:48px}',
+        'html.native #s-home .nxft{margin:10px 0 2px!important}',
+        'html.native .nav{bottom:8px!important;left:10px!important;right:10px!important;padding:6px!important}',
+        'html.native .sc-x{display:none!important}'
+      ].join('\n');
+      (document.head || document.documentElement).appendChild(ast);
+    } catch (e) {}
+    var lastFlag = '';
+    try { lastFlag = sessionStorage.getItem('sc_last_flag') || ''; } catch (e) {}
+    function pickFlag() {
+      try {
+        var l = (typeof window.nvServers === 'function' ? window.nvServers() : []) || [];
+        var x = l.filter(function (z) { return z && z.selected; })[0] || l[0];
+        var m = x && String(x.name || '').match(/^\s*((?:[\u{1F1E6}-\u{1F1FF}]){2})/u);
+        return m ? m[1] : '';
+      } catch (e) { return ''; }
+    }
+    function fixFlag() {
+      var el = document.getElementById('nxflag');
+      var f = pickFlag();
+      if (f) { lastFlag = f; try { sessionStorage.setItem('sc_last_flag', f); } catch (e) {} }
+      if (!el) return;
+      var cur = (el.textContent || '').trim();
+      if ((!cur || cur === '🌍') && lastFlag) el.textContent = lastFlag;
+      else if (!cur && f) el.textContent = f;
+    }
+    window.__scFixFlag = fixFlag;
+    function hook() {
+      try {
+        if (typeof window.nxDraw === 'function' && !window.__scNxDrawHook) {
+          var orig = window.nxDraw;
+          window.nxDraw = function () { var r = orig.apply(this, arguments); fixFlag(); return r; };
+          window.__scNxDrawHook = 1;
+        }
+      } catch (e) {}
+      fixFlag();
+    }
+    function ready() {
+      try { if (window.SCNative && window.SCNative.uiReady) window.SCNative.uiReady(); } catch (e) {}
+    }
+    function start() {
+      hook();
+      var timer = setInterval(function () { hook(); fixFlag(); }, 500);
+      setTimeout(function () { clearInterval(timer); fixFlag(); }, 15000);
+      try {
+        new MutationObserver(function () { hook(); }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      } catch (e) {}
+      window.addEventListener('resize', function () { setTimeout(fixFlag, 60); }, { passive: true });
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          fixFlag();
+          var t = document.querySelector('#s-home .nxsrv') || document.getElementById('s-home');
+          if (t) t.getBoundingClientRect();
+          setTimeout(ready, 60);
+        });
+      });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+    return;
+  }
   if (window.top !== window || !window.SCNative || (PLAT !== 'windows' && PLAT !== 'android') || location.protocol !== 'https:') return;
   window.__scCompact = 1;
   try { if (localStorage.getItem('sc_snow') === '0') document.documentElement.classList.add('sc-nosnow'); } catch (e) {}

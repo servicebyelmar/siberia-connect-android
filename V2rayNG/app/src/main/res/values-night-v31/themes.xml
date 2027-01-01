@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ ночная тема: тот же фон splash/Activity/WebView #0B0D10. -->
+    <style name="AppThemeBaseCommon" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/window_background_dark</item>
+        <item name="android:windowBackground">@color/window_background_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="AppThemeBase" parent="AppThemeBaseCommon" />
+    <style name="AppThemeDayNight" parent="AppThemeBase" />
+    <style name="AppThemeDayNight.NoActionBar" parent="AppThemeBase" />
+</resources>

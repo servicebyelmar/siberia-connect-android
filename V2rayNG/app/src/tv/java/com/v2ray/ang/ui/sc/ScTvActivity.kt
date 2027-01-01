@@ -207,7 +207,7 @@ class ScTvActivity : ComponentActivity() {
     }
 
     private fun buildLayout() {
-        val root = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#050C15")); isFillViewport = true }
+        val root = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0B0D10")); isFillViewport = true }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
         }
